@@ -1,0 +1,41 @@
+name: Bug report
+description: The CLI or an example does something wrong, or audit flags something reasonable.
+title: "Bug: "
+labels: [bug]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - audit (false positive or missed pattern)
+        - wait-active
+        - cache-doctor (unrecognised or misread statistics)
+        - time / ledger
+        - wait-file
+        - init / skill
+        - examples
+        - docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The command, and the smallest input that shows it (a few lines of the script, workflow or log). Remove anything private.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: Output of `npx holy-time-is-money --version`, `node --version`, and your OS.
+    validations:
+      required: true

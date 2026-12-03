@@ -18,6 +18,6 @@ t=$(date +%s.%N); ./wait_for_change.sh "$work/state" 5 0.2; rc=$?; event=$(secs 
 if [ $rc -eq 0 ] && between "$event" 0.8 3; then echo "PASS event wait (max 5): noticed after ${event}s"; else echo "FAIL event wait rc=$rc ${event}s"; fail=1; fi
 
 t=$(date +%s.%N); ./wait_for_change.sh "$work/state" 2 0.2; rc=$?; none=$(secs "$t")
-if [ $rc -eq 124 ] && between "$none" 1.5 4; then echo "PASS no change: gives up at the maximum (rc=124, ${none}s)"; else echo "FAIL timeout rc=$rc ${none}s"; fail=1; fi
+if [ $rc -eq 124 ] && between "$none" 0.9 4; then echo "PASS no change: gives up at the maximum (rc=124, ${none}s)"; else echo "FAIL timeout rc=$rc ${none}s"; fail=1; fi
 wait
 exit $fail

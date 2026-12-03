@@ -1,0 +1,56 @@
+name: Field report
+description: You applied a practice from this repository and measured the result, in either direction.
+title: "Field report: "
+labels: [field-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Numbers in either direction are the most useful thing you can give this project.
+        Please remove company names, host names and internal paths before pasting anything.
+  - type: dropdown
+    id: practice
+    attributes:
+      label: Practice
+      options:
+        - Activity-based timeout (wait-active)
+        - Content-hash cache / cache-doctor
+        - Pass reuse on identical input
+        - Changed-path selection
+        - Single-test reproduce loop
+        - Fail-fast across shards
+        - Flaky-test quarantine
+        - Hot reload / incremental build
+        - Build caches / no-op detection
+        - Queues, slots, runners
+        - Event waits instead of sleeps
+        - Token-cheap watching
+        - Agent rules (reruns, read budgets, model routing)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: setting
+    attributes:
+      label: Setting
+      description: Kind of project, CI system, number of agents or people, machines. No names needed.
+    validations:
+      required: true
+  - type: textarea
+    id: before
+    attributes:
+      label: Before
+      description: What you measured, how (what was timed, how many runs), and the number.
+    validations:
+      required: true
+  - type: textarea
+    id: after
+    attributes:
+      label: After
+      description: The same measurement after the change. "Not measured yet" is a valid answer.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What went wrong or surprised you
