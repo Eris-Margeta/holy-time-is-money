@@ -17,7 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const HOOK_VERSION = "0.2.0";
+export const HOOK_VERSION = "0.2.1";
 export const HANDOVER_START = "<!-- htim:handover:start -->";
 export const HANDOVER_END = "<!-- htim:handover:end -->";
 export const HANDOVER_HEADINGS = ["### Rules", "### Measured top wastes", "### Open speedups"];

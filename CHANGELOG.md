@@ -4,6 +4,10 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.1
+
+- hooks: `backgroundWrappers` in `.htim.json`: project launchers that start their payload detached count as background, so the PreToolUse gate no longer blocks them (a bare foreground slow step is still blocked).
+
 ## [0.2.0] - 2026-12-04
 
 Enforcement: the rules are applied by hooks in every session and every
