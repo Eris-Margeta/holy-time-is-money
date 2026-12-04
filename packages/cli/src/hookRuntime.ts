@@ -665,22 +665,33 @@ export function sessionBlock(p: Paths, excludeSession?: string): string {
   return lines.join("\n");
 }
 
-/** The block a handover prompt must contain. */
+/** Short rules for the handover block (full list: RULES, shown at session start). */
+export const HANDOVER_RULES = [
+  "Slow steps (build, tests, clone, deploy) never run in the foreground: run_in_background or `htim wait-active --limit <dur> --summary -- <cmd>`; a hook blocks them.",
+  "Nothing changed since the last result: reuse it. One failing test first (filter), then the full suite once.",
+  "No fixed timeouts or blind sleeps: wait on the process or `wait-file`. A running step is not a failure.",
+  "Logs to files; read exit code and last lines. Report slow loops as `SPEEDUP: <where> <cost> -> <fix>`.",
+  "Every handover prompt carries the block from `htim handover`.",
+];
+
+const clip = (t: string, n: number): string => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+
+/** The block a handover prompt must contain (compact, about 1.5 KB: top 3 wastes, open speedups count + top 3). */
 export function handoverBlock(p: Paths): string {
-  const wastes = topWastes(readSteps(p.steps), { days: 14 });
+  const wastes = topWastes(readSteps(p.steps), { days: 14 }).slice(0, 3);
   const open = readSpeedups(p.speedups).filter((s) => s.status === "open");
   const lines = [
     HANDOVER_START,
     "## Wall time: carried over (holy-time-is-money)",
     "",
     "### Rules",
-    ...RULES.map((r) => `- ${r}`),
+    ...HANDOVER_RULES.map((r) => `- ${r}`),
     "",
     "### Measured top wastes",
-    ...(wastes.length === 0 ? ["- none measured yet"] : wastes.map(fmtWaste)),
+    ...(wastes.length === 0 ? ["- none measured yet"] : wastes.map((w, i) => clip(fmtWaste(w, i), 110))),
     "",
     "### Open speedups",
-    ...(open.length === 0 ? ["- none open"] : open.map((s) => `- #${s.id} ${s.text}`)),
+    ...(open.length === 0 ? ["- none open"] : [`- ${open.length} open (htim speedup list); newest 3:`, ...open.slice(-3).map((s) => `- #${s.id} ${clip(s.text, 80)}`)]),
     HANDOVER_END,
   ];
   return lines.join("\n") + "\n";
