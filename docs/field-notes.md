@@ -92,3 +92,10 @@ measurements of your pipeline.
 If you measure something with these practices, in either direction, we
 would like to hear it: open a
 [field report](https://github.com/Eris-Margeta/holy-time-is-money/issues/new?template=field_report.yml).
+
+## A worktree add that takes 7 s one minute and 141 s the next (a large monorepo, 04.12)
+
+`git worktree add` on a 2.7 GB repo (9.5k files, `* text=auto eol=lf`) spends all its time in the single-threaded checkout
+(`check_updates`): 6 s on an idle disk, 141 s when the host is at load 60. The fetch and the lock were not the cause.
+Fix the cause, not the timeout: `-c checkout.workers=0 -c checkout.thresholdForParallelism=100` halved it (5.2-6.4 s -> 3.2 s).
+Time every step of the card loop (label, seconds) and alarm at more than 3x the rolling median, so the next 141 s is a line in the inbox, not a surprise.
