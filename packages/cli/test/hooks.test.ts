@@ -16,7 +16,9 @@ import {
   pathsFor,
   readSpeedups,
   readSteps,
+  hasFixedTimeout,
   referencedFiles,
+  stripFixedTimeout,
   topWastes,
   verifyHandoverText,
   wrapCommand,
@@ -98,6 +100,43 @@ test("default slow list: builds, test suites, clones, worktree add, deploys; not
     assert.ok(defaultSlowKind(c, DEFAULT_CONFIG), c);
   }
   for (const c of ["ls -la", "git status", "cat package.json", "grep -r foo src", "npm view x version"]) assert.equal(defaultSlowKind(c, DEFAULT_CONFIG), undefined, c);
+});
+
+test("wrappers with operands: timeout/gtimeout duration, nice -n N, ionice -c N are skipped", () => {
+  for (const [c, kind] of [
+    ["timeout 600 npm test", "test suite"],
+    ["gtimeout 10m cargo build", "build"],
+    ["timeout -s KILL -k 5 600 make", "build"],
+    ["timeout --signal=TERM 1h git clone https://x/y", "clone"],
+    ["nice -n 10 make", "build"],
+    ["ionice -c 3 npm run build", "build"],
+    ["ionice -c 2 -n 7 nice -n 5 pytest", "test suite"],
+    ["sudo -u ci timeout 300 ./gradlew test", "build"],
+  ] as const) assert.equal(defaultSlowKind(c, DEFAULT_CONFIG), kind, c);
+  assert.equal(labelFor("timeout 600 npm test"), "npm test");
+  assert.equal(labelFor("nice -n 10 make all"), "make all");
+  assert.equal(labelFor("ionice -c 3 cargo build"), "cargo build");
+  assert.equal(defaultSlowKind("timeout 5 ls -la", DEFAULT_CONFIG), undefined, "a fast command under timeout stays allowed");
+});
+
+test("nested shells: sh/bash/zsh -c '<str>' is parsed, also -lc and inside compound lines", () => {
+  for (const c of ["bash -c 'npm test'", 'sh -c "cd app && cargo test"', "zsh -lc 'make all'", "cd x && bash -c 'npm run build'", "timeout 600 bash -c 'npm test'", "/bin/bash -e -c 'git clone https://x/y'"]) {
+    assert.ok(defaultSlowKind(c, DEFAULT_CONFIG), c);
+  }
+  assert.equal(labelFor("bash -c 'npm test'"), "npm test");
+  assert.equal(labelFor("zsh -lc 'cd a && cargo test'"), "cargo test");
+  assert.equal(labelFor("timeout 600 bash -c 'npm test'"), "npm test");
+  assert.equal(defaultSlowKind("bash -c 'ls -la'", DEFAULT_CONFIG), undefined);
+  assert.equal(defaultSlowKind("bash script.sh", DEFAULT_CONFIG), undefined);
+});
+
+test("fixed timeouts are found and stripped for the wait-active suggestion", () => {
+  assert.ok(hasFixedTimeout("timeout 600 npm test"));
+  assert.ok(hasFixedTimeout("cd a && gtimeout -k 5 10m make"));
+  assert.ok(!hasFixedTimeout("npm test -- --testTimeout 600"));
+  assert.equal(stripFixedTimeout("timeout 600 npm test"), "npm test");
+  assert.equal(stripFixedTimeout("cd a && timeout -s KILL -k 5 10m make all"), "cd a && make all");
+  assert.equal(stripFixedTimeout("timeout --signal=TERM 1h bash -c 'npm test'"), "bash -c 'npm test'");
 });
 
 test("background detection and agent launches", () => {
@@ -199,6 +238,21 @@ test("PreToolUse blocks a slow foreground step and says how to rerun it", () => 
   assert.match(r.stderr, /wait-active --limit 30m --summary -- sh -c 'cd app && npm test'/);
   const steps = readSteps(pathsFor(dir).steps);
   assert.deepEqual(steps.map((s) => [s.label, s.status]), [["npm test", "blocked"]]);
+});
+
+test("PreToolUse blocks timeout, nice, ionice and sh -c wrapped slow steps; a fixed timeout gets its own message", () => {
+  const { dir } = project();
+  installHooks(dir);
+  for (const c of ["timeout 600 npm test", "gtimeout 10m npm test", "bash -c 'npm test'", "sh -c 'cd app && npm test'", "nice -n 10 make", "ionice -c 3 make", "timeout 600 bash -c 'npm test'"]) {
+    assert.equal(fireClean(dir, "PreToolUse", bash(c)).code, 2, c);
+  }
+  const r = fireClean(dir, "PreToolUse", bash("timeout 600 npm test"));
+  assert.match(r.stderr, /blocked a slow step under a fixed timeout: "npm test"/);
+  assert.match(r.stderr, /Drop the timeout/);
+  assert.match(r.stderr, /wait-active --limit 30m --summary -- npm test\n/);
+  const plain = fireClean(dir, "PreToolUse", bash("npm test"));
+  assert.match(plain.stderr, /blocked a slow step in the foreground/);
+  assert.equal(fireClean(dir, "PreToolUse", bash("timeout 600 npm test", { run_in_background: true })).code, 0);
 });
 
 test("PreToolUse allows background, wait-active, ordinary commands and other tools", () => {

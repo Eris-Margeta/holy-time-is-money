@@ -106,7 +106,17 @@ function words(segment) {
         out.push(m[1] ?? m[2] ?? m[3]);
     return out;
 }
-const WRAPPERS = new Set(["sudo", "env", "time", "nice", "ionice", "command", "exec", "npx", "bunx", "pnpx", "stdbuf", "caffeinate"]);
+const WRAPPERS = new Set(["sudo", "env", "time", "nice", "ionice", "command", "exec", "npx", "bunx", "pnpx", "stdbuf", "caffeinate", "timeout", "gtimeout"]);
+/** Wrapper options that take the next word as their value, and operands before the command (`timeout 600 make`). */
+const WRAPPER_ARGS = {
+    timeout: { opts: new Set(["-s", "--signal", "-k", "--kill-after"]), operands: 1 },
+    gtimeout: { opts: new Set(["-s", "--signal", "-k", "--kill-after"]), operands: 1 },
+    nice: { opts: new Set(["-n", "--adjustment"]), operands: 0 },
+    ionice: { opts: new Set(["-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"]), operands: 0 },
+    sudo: { opts: new Set(["-u", "--user", "-g", "--group", "-C", "--close-from", "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type", "-U", "--other-user", "-D", "--chdir"]), operands: 0 },
+    env: { opts: new Set(["-u", "--unset", "-C", "--chdir"]), operands: 0 },
+    stdbuf: { opts: new Set(["-i", "--input", "-o", "--output", "-e", "--error"]), operands: 0 },
+};
 const SETUP = new Set(["cd", "pushd", "popd", "export", "source", ".", "set", "echo", "printf", "true", "mkdir", "unset", "ulimit", "trap"]);
 /** Shell keywords in front of a command (`do make`, `then npm test`). */
 const LEAD_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{", "(", "time"]);
@@ -120,14 +130,51 @@ function core(tokens) {
         if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || LEAD_KEYWORDS.has(t))
             i++;
         else if (WRAPPERS.has(t)) {
+            const spec = WRAPPER_ARGS[t];
             i++;
-            while (i < tokens.length && tokens[i].startsWith("-"))
+            while (i < tokens.length && tokens[i].startsWith("-")) {
+                const o = tokens[i];
                 i++;
+                if (o === "--")
+                    break;
+                if (spec?.opts.has(o))
+                    i++;
+            }
+            i += Math.min(spec?.operands ?? 0, Math.max(0, tokens.length - i - 1));
         }
         else
             break;
     }
     return tokens.slice(i);
+}
+/** The command string of `sh|bash|zsh|dash|ksh [-flags] -c '<str>'` (also `-lc`, `-ec`), if `tokens` is one. */
+function shellString(tokens) {
+    if (tokens.length < 3 || !/^(ba|z|da|k)?sh$/.test(basename(tokens[0])))
+        return undefined;
+    for (let j = 1; j < tokens.length - 1 && tokens[j].startsWith("-"); j++) {
+        if (/^-[a-z]*c[a-z]*$/.test(tokens[j]))
+            return tokens[j + 1];
+    }
+    return undefined;
+}
+/** Every `sh -c '<str>'` string anywhere in a command line, wrappers and compound lines included. */
+function nestedShellStrings(command) {
+    const out = [];
+    const re = /(?:^|[\s;&|(])(?:\S*\/)?(?:ba|z|da|k)?sh((?:\s+-[A-Za-z]+)*)\s+('([^']*)'|"([^"]*)")/g;
+    let m;
+    while ((m = re.exec(command)) !== null)
+        if (/\s-[a-z]*c[a-z]*\b/.test(m[1]))
+            out.push(m[3] ?? m[4]);
+    return out;
+}
+/** A fixed `timeout N` / `gtimeout N` around a command anywhere in the line. */
+const FIXED_TIMEOUT = /(^|[\s;&|(])g?timeout((?:\s+-(?:s|k|-signal|-kill-after)(?:=|\s+)\S+|\s+-[-\w]+)*)\s+[0-9.]+[smhd]?\s+/g;
+export function hasFixedTimeout(command) {
+    return new RegExp(FIXED_TIMEOUT.source).test(stripHeredocs(command));
+}
+/** The command line without its fixed timeouts: what to put under wait-active instead. */
+export function stripFixedTimeout(command) {
+    return command.replace(FIXED_TIMEOUT, "$1").trim();
 }
 /** Drop here-document bodies: their lines are data, not commands. */
 export function stripHeredocs(command) {
@@ -177,8 +224,9 @@ export function labelFor(command) {
     if (inner !== undefined)
         return labelFor(inner);
     const t = core(words(command.trim()));
-    if (t.length >= 3 && /^(ba|z|da)?sh$/.test(basename(t[0])) && t[1] === "-c")
-        return labelFor(t[2]);
+    const nested = shellString(t);
+    if (nested !== undefined)
+        return labelFor(nested);
     const labels = [];
     let first = "";
     for (const seq of stripHeredocs(command).split(/&&|\|\||[;\n]/)) {
@@ -229,6 +277,11 @@ export function defaultSlowKind(command, cfg) {
         for (const r of DEFAULT_SLOW)
             if (r.re.test(norm))
                 return r.kind;
+    }
+    for (const inner of nestedShellStrings(stripHeredocs(command))) {
+        const k = defaultSlowKind(inner, { ...cfg, slow: [] });
+        if (k !== undefined)
+            return k;
     }
     for (const p of cfg.slow)
         if (new RegExp(p).test(command))
@@ -371,13 +424,18 @@ export function decideShell(command, input, steps, cfg, cwd) {
         why = `on the default slow list (${kind}); no fast measured runs yet`;
     if (why === undefined)
         return { allow: true, label, mode };
-    const inner = command.trim();
+    const timed = hasFixedTimeout(command);
+    const inner = timed ? stripFixedTimeout(command) : command.trim();
+    const head = timed
+        ? `holy-time-is-money: blocked a slow step under a fixed timeout: "${label}" (${why}).
+A fixed timeout kills the step at N seconds whether it is still working or not, and until then it holds this whole session in the foreground. Drop the timeout and rerun it one of these ways:`
+        : `holy-time-is-money: blocked a slow step in the foreground: "${label}" (${why}).
+A foreground run holds this whole session until the step ends, and a fixed timeout around it kills work that is still going. Rerun it one of these ways:`;
     return {
         allow: false,
         label,
         mode,
-        message: `holy-time-is-money: blocked a slow step in the foreground: "${label}" (${why}).
-A foreground run holds this whole session until the step ends, and a fixed timeout around it kills work that is still going. Rerun it one of these ways:
+        message: `${head}
   1. the same command with run_in_background: true (Claude Code Bash) or is_background (Gemini), then read its result file when it ends;
   2. ${inner.length > 400 ? `npx holy-time-is-money wait-active --limit ${suggestLimit(med)} --summary -- sh -c '<the same command>'` : wrapCommand(inner, suggestLimit(med))}
      (keeps going while it works, stops it when idle or at the hard cap, one result line).
