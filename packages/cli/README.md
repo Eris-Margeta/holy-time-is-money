@@ -133,8 +133,50 @@ npx holy-time-is-money wait-file state.json --timeout 120 && cat state.json
 ### `init [path]`
 
 Installs the agent skill (`.claude/skills/holy-time-is-money/SKILL.md`), a
-marked section in `AGENTS.md`, and a `.htim/` line in `.gitignore`. Safe to
-run again. `--skill-dir`, `--agents-file`, `--no-agents`, `--print-prompt`.
+marked section in `AGENTS.md`, the enforcement hooks (below) and a `.htim/`
+line in `.gitignore`. Safe to run again. `--skill-dir`, `--agents-file`,
+`--no-agents`, `--no-hooks`, `--print-prompt`.
+
+## Enforcement
+
+Full chapter: [docs/enforcement.md](https://github.com/Eris-Margeta/holy-time-is-money/blob/main/docs/enforcement.md).
+
+### `hooks install|uninstall|status [path]`
+
+Copies the hook runtime to `.claude/hooks/holy-time-is-money.mjs` and merges
+PreToolUse, PostToolUse, PostToolUseFailure, SessionStart and
+UserPromptSubmit hooks into `.claude/settings.json`, keeping every existing
+hook. `--agent gemini` writes `.gemini/settings.json`; `--local` and
+`--user` pick the settings scope. Commit the two files: every session in
+every clone then runs with the hooks.
+
+The hooks block a slow shell step in the foreground (measured in
+`.htim/steps.tsv`, or on the default list: builds, test suites, clones,
+`git worktree add`, deploys) unless it runs in the background or under
+`wait-active`; block `claude -p` / `codex exec` / `gemini -p` without the
+handover block; record every tool call's wall time; give feedback when a step
+takes more than 3x its median; and put the rules, the top 3 measured wastes
+and the open speedups into every session start, resume and compaction.
+
+### `doctor [path]`
+
+Exit 1 when enforcement is off: hooks missing, an event without our hook, the
+hook script missing or not blocking (smoke test), `disableAllHooks`, or no
+recent write to `.htim/steps.tsv`. `--no-activity` for CI, `--max-age 7d`.
+
+### `handover [path]`, `verify-handover <file|->`
+
+`handover` prints the block a handover prompt must carry; `verify-handover`
+exits 1 when a prompt file lacks it.
+
+### `speedup add|done|list`
+
+Open speedups, carried into every session start and handover block.
+
+### `guard -- <command>`, `hook <event>`
+
+`guard` applies the hook policy as a wrapper, for agents without hooks.
+`hook` runs one event from stdin JSON, for wiring other agents by hand.
 
 ## License
 

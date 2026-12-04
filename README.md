@@ -97,11 +97,22 @@ Replace the fixed timeout around your longest step:
 npx holy-time-is-money wait-active --limit 25m -- ./deep-check
 ```
 
-Teach your coding agent the method:
+Teach your coding agent the method, **and enforce it**:
 
 ```sh
-npx holy-time-is-money init
+npx holy-time-is-money init      # skill + AGENTS.md section + hooks
+npx holy-time-is-money doctor    # exit 1 when enforcement is off
+git add .claude AGENTS.md .gitignore && git commit -m "Enforce wall-time rules"
 ```
+
+`init` installs hooks into `.claude/settings.json` (your existing hooks are
+kept). From then on, in every session and every clone: a slow build, test
+suite, clone or deploy run in the foreground is blocked with the exact
+command to rerun it in the background or under `wait-active`; every tool
+call's wall time lands in `.htim/steps.tsv`; every new session, resume and
+compaction starts with the rules and the top 3 measured wastes; and an agent
+launch (`claude -p`, `codex exec`, `gemini -p`) without the handover block
+is blocked. → [docs/enforcement.md](docs/enforcement.md)
 
 Node 18 or newer. No dependencies. Linux and macOS.
 
@@ -114,7 +125,12 @@ Node 18 or newer. No dependencies. Linux and macOS.
 | `cache-doctor <logs>` | Finds caches with 0 hits or 0 stores. `--twice -- <cmd>` runs a command twice and fails unless the second run hits. |
 | `time --label L -- <cmd>` | Records wall time, input key and exit code in a ledger. `--quiet` sends output to a file and prints one line. |
 | `wait-file <path>...` | Returns when a state file changes, instead of sleeping. |
-| `init` | Installs the agent skill and a short `AGENTS.md` section. |
+| `init` | Installs the agent skill, a short `AGENTS.md` section and the enforcement hooks. |
+| `hooks install` | Merges the enforcement hooks into `.claude/settings.json` (or `--agent gemini`, `--local`, `--user`), keeping existing hooks. |
+| `doctor` | Exits 1 when enforcement is off: hooks missing or disabled, hook script not blocking, no recent step recorded. For CI and session self-checks. |
+| `handover` / `verify-handover <file>` | Prints the block every handover prompt must carry / exits 1 when a prompt lacks it. |
+| `speedup add\|done\|list` | Open speedups, carried into every session start and handover. |
+| `guard -- <cmd>` | The hook policy as a wrapper, for agents without hooks. |
 
 ### `wait-active`: a limit that does not kill working processes
 
@@ -178,6 +194,7 @@ fix, a minimal example.**
 | [Builds](docs/builds.md) | incremental and hot reload for the edit loop; full builds only for proof; shared build caches; no-op detection; build-lock waits |
 | [Tools, runners and queues](docs/runners-and-queues.md) | not creating the queue; slots sized by measured headroom; releasing idle-held slots; CI caches on your own runners; warm vs ephemeral machines |
 | [Watching long runs](docs/watching.md) | activity-based timeouts; hang and stall detection; event waits instead of sleeps; token-cheap watching |
+| [Enforcement](docs/enforcement.md) | hooks that block slow foreground steps, record every step, inject measured wastes into every session and successor; the handover gate; `doctor` |
 | [Agent operation](docs/agent-operation.md) | no duplicate parallel agents; the lowest model that can do the job; read budgets for big logs; rerun minimisation; not giving up early |
 
 Also: [the rules on one page](docs/rules.md), [field notes](docs/field-notes.md)
@@ -221,9 +238,16 @@ read entire logs into context, poll by sleeping, and give up on work that is
 merely still running. The skill puts the method where the agent reads it.
 
 ```sh
-npx holy-time-is-money init                  # SKILL.md + AGENTS.md section + .gitignore entry
+npx holy-time-is-money init                  # SKILL.md + AGENTS.md section + hooks + .gitignore entry
 npx holy-time-is-money init --print-prompt   # a prompt for any other agent
 ```
+
+Rules an agent only reads fade by the first handover. So `init` also
+installs **hooks** that enforce them in every session and every successor
+session: slow foreground steps are blocked, every step is timed, every
+session start carries the measured top wastes, and agent launches without
+the handover block are refused. `doctor` fails when any of that is off.
+→ [docs/enforcement.md](docs/enforcement.md)
 
 The rules it installs, in short:
 

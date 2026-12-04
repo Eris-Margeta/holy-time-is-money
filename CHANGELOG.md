@@ -4,6 +4,62 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-04
+
+Enforcement: the rules are applied by hooks in every session and every
+handover, not only written down.
+
+### Added
+
+- **`hooks install|uninstall|status`**: copies a self-contained hook runtime
+  to `.claude/hooks/holy-time-is-money.mjs` and merges PreToolUse,
+  PostToolUse, PostToolUseFailure, SessionStart (startup, resume, clear,
+  compact) and UserPromptSubmit hooks into `.claude/settings.json`. Existing
+  hooks and settings are kept; idempotent; invalid JSON is refused.
+  `--local`, `--user`, `--agent gemini` (`.gemini/settings.json`).
+  - PreToolUse blocks a slow shell step in the foreground (measured median in
+    `.htim/steps.tsv`, or the default list: builds, test suites, clones,
+    `git worktree add`, deploys) unless it runs in background or under
+    `wait-active`, and prints the exact rerun. Measured history overrides
+    the list both ways.
+  - PreToolUse blocks `claude -p`, `codex exec`, `gemini -p` whose prompt
+    (inline or in a file the command reads) lacks the handover block;
+    optional for subagent prompts (`handoverAgentTool`).
+  - PostToolUse records every tool call in `.htim/steps.tsv` and gives
+    feedback when a step takes > 3x its rolling median or holds the session
+    in the foreground > 2 min; each feedback opens a speedup.
+  - SessionStart injects the rules, the top 3 wastes of earlier sessions and
+    the open speedups; UserPromptSubmit adds one line.
+  - Hook errors never break the agent: exit 0, logged to
+    `.htim/hook-errors.log`.
+- **`doctor`**: exit 1 when enforcement is off (hooks missing or disabled,
+  hook script missing or not blocking in a smoke test, no recent write to
+  `steps.tsv`); `--no-activity` for CI.
+- **`handover`** and **`verify-handover <file|->`**: the block every
+  handover prompt carries (rules, measured top wastes, open speedups) and
+  the gate that checks it.
+- **`speedup add|done|list`**: open speedups, carried into sessions and
+  handovers.
+- **`guard -- <cmd>`**: the hook policy as a wrapper for agents without
+  hooks; **`hook <event>`** for wiring other agents by hand.
+- `.htim.json` for tuning (`slowSeconds`, `factor`, `foregroundSeconds`,
+  `slow`, `allow`, `handoverGate`, `handoverAgentTool`, `block`).
+- Chapter [docs/enforcement.md](docs/enforcement.md).
+
+### Changed
+
+- `init` installs the hooks by default (`--no-hooks` to skip).
+- The skill, the `AGENTS.md` section and the prompt describe the enforced
+  rules and the handover block.
+
+### Known limits
+
+- Gemini CLI: the hook config and event mapping are unit-tested; a live
+  Gemini session is not. Codex CLI and other agents without a hook
+  mechanism get `guard` and `doctor --no-activity` in CI.
+- The hooks enforce a habit, not a security boundary: an agent that edits
+  its own settings can remove them; `doctor` in CI catches that.
+
 ## [0.1.0] - 2026-12-04
 
 First release.

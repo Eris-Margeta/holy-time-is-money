@@ -33,6 +33,12 @@ repository. Work in this order and do not skip the measurement.
 5. Add the guard that fails if the saving disappears (for a cache: the
    run-twice test and a hits/misses/stored line on every run).
 
+6. Turn the rules into enforcement: `npx holy-time-is-money init` (or `hooks
+   install` for hooks only), then `npx holy-time-is-money doctor
+   --no-activity`, and commit `.claude/settings.json` and `.claude/hooks/`.
+   From then on slow foreground steps are blocked, every step is timed, and
+   every handover prompt must carry `npx holy-time-is-money handover`.
+
 Rules while you work: reproduce one failing test before any full run; send
 long output to a file and read only the exit code and last lines; never
 present the output of a fast path as evidence; never cache a red result;

@@ -12,4 +12,8 @@ Waiting and redoing are the expensive parts of this work. Rules for every agent 
 - **"Still running" is not a failure.** Keep waiting while the job is active and report its real result.
 - **Report slow loops** you notice as `SPEEDUP: <where> <cost now> -> <fix>`, with before/after wall time from real runs once fixed. No measurement, no claimed saving.
 
-Find the largest item first: `npx holy-time-is-money audit`.
+- **Slow steps never run in the foreground** (builds, test suites, clones, `git worktree add`, deploys, anything `.htim/steps.tsv` measured slow): `run_in_background`, or under `wait-active`. The hooks in `.claude/settings.json` block them otherwise and print the rerun command.
+- **Every handover prompt carries the wall-time block**: `npx holy-time-is-money handover >> <prompt file>`; check with `npx holy-time-is-money verify-handover <file>`. Agent launches without it are blocked.
+- **Do not disable or edit the hooks** to get a step through. If a step is wrongly blocked, run it under `wait-active` (three fast measured runs unblock it) or ask for an `allow` entry in `.htim.json`.
+
+Find the largest item first: `npx holy-time-is-money audit`. Check enforcement: `npx holy-time-is-money doctor`.

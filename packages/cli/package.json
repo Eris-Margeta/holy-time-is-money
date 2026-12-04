@@ -1,6 +1,6 @@
 {
   "name": "holy-time-is-money",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Wall-time saving for everyday AI-agent and CI operation: audit configs and logs for waste, replace fixed timeouts with activity-based ones, find caches that never hit or never store, keep a wall-time ledger.",
   "license": "MIT",
   "author": "Eris Margeta Kurdali <eris.margeta@gmail.com>",

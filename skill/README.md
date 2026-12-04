@@ -16,8 +16,11 @@ npx holy-time-is-money init
 
 This writes `SKILL.md` to `.claude/skills/holy-time-is-money/`, adds the
 section to `AGENTS.md` between two markers (created if missing, updated in
-place if present), and puts `.htim/` in `.gitignore`. Running it again
-changes nothing.
+place if present), installs the enforcement hooks into
+`.claude/settings.json` (existing hooks kept; see
+[docs/enforcement.md](../docs/enforcement.md)), and puts `.htim/` in
+`.gitignore`. Running it again changes nothing. `--no-hooks` skips the
+hooks; without them the rules are advice only.
 
 Other locations:
 

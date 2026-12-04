@@ -88,6 +88,30 @@ These cost nothing to adopt and apply in every repository.
   explicit verdict computed from the results; make cleanup `|| true`. A
   cleanup failure that turns a green run red buys a full rerun.
 
+### Enforced, not only advised
+
+In a repository set up with `npx holy-time-is-money init` (or `hooks
+install`), hooks enforce the rules above:
+
+- a slow step in the foreground (builds, test suites, clones, `git worktree
+  add`, deploys, or anything measured slow in `.htim/steps.tsv`) is
+  **blocked**; the message gives the rerun: `run_in_background: true`, or
+  `npx holy-time-is-money wait-active --limit <dur> --summary -- <cmd>`.
+  Use one of them; do not try to get around the hook.
+- every tool call's wall time is recorded; a step far slower than its median
+  gets feedback: find what changed before running it again.
+- every session start (and resume, and compaction) shows the top measured
+  wastes and the open speedups: start with those.
+- **handover**: a prompt for a successor session (`claude -p`, `codex exec`,
+  `gemini -p`) must contain the block from `npx holy-time-is-money handover`;
+  launches without it are blocked. Check a prompt file with
+  `npx holy-time-is-money verify-handover <file>`.
+- record a slow loop you found: `npx holy-time-is-money speedup add "<where>
+  <cost now> -> <fix>"`; close it with the measured after-number:
+  `speedup done <id> --note "<before> -> <after>, n runs"`.
+- `npx holy-time-is-money doctor` exits 1 when enforcement is off. If it
+  fails, say so and fix it (`hooks install`) before other work.
+
 ### 4. Prove it
 
 Report every fix as:

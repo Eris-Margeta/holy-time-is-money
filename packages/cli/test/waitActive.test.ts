@@ -130,9 +130,9 @@ test("CLI: wait-active passes output through and reports with --summary", () => 
 test("a watched log written by the command keeps a quiet step alive (CLI)", () => {
   const dir = tmp();
   const log = join(dir, "step.log");
-  const script = `const fs=require("fs"); let n=0; const t=setInterval(()=>{fs.appendFileSync(${JSON.stringify(log)}, "line\\n"); if(++n>=12){clearInterval(t)}}, 200)`;
-  const r = cli(["wait-active", "--limit", "1", "--idle", "1", "--min-cpu", "50", "--watch", log, "--", process.execPath, "-e", script]);
-  assert.equal(r.code, 0, "finished on its own after about 2.4 s, past the 1 s limit");
+  const script = `const fs=require("fs"); let n=0; const t=setInterval(()=>{fs.appendFileSync(${JSON.stringify(log)}, "line\\n"); if(++n>=20){clearInterval(t)}}, 200)`;
+  const r = cli(["wait-active", "--limit", "1", "--idle", "2", "--hard", "10", "--min-cpu", "50", "--watch", log, "--", process.execPath, "-e", script]);
+  assert.equal(r.code, 0, "finished on its own after about 4 s, past the 1 s limit and the 2 s idle window (without the log it would be stopped at about 3 s)");
   assert.ok(existsSync(log));
 });
 

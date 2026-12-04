@@ -41,6 +41,12 @@ jobs:
       - run: npm test
       - name: Packaged skill files match skill/
         run: git diff --exit-code -- templates
+      - name: This repository enforces its own hooks, and the committed hook script is current
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: |
+          node dist/src/cli.js hooks install ../..
+          git diff --exit-code -- ../../.claude
+          node dist/src/cli.js doctor ../.. --no-activity
       - name: The tarball installs and runs
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: |
@@ -50,6 +56,7 @@ jobs:
           npm install "$RUNNER_TEMP"/holy-time-is-money-*.tgz
           npx holy-time-is-money --version
           npx holy-time-is-money --help
+          git init -q . && npx holy-time-is-money init . && npx holy-time-is-money doctor . --no-activity
 
   examples:
     name: Examples

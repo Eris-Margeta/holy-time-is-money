@@ -2,6 +2,22 @@
 import { readFileSync } from "node:fs";
 import { AUDIT_HELP, auditCommand } from "./audit.js";
 import { CACHE_HELP, cacheDoctorCommand } from "./cacheDoctor.js";
+import {
+  DOCTOR_HELP,
+  doctorCommand,
+  GUARD_HELP,
+  guardCommand,
+  HANDOVER_HELP,
+  handoverCommand,
+  HOOK_HELP,
+  hookCommand,
+  HOOKS_HELP,
+  hooksCommand,
+  SPEEDUP_HELP,
+  speedupCommand,
+  VERIFY_HELP,
+  verifyHandoverCommand,
+} from "./hooks.js";
 import { INIT_HELP, initCommand } from "./init.js";
 import { TIME_HELP, timeCommand } from "./ledger.js";
 import { UsageError } from "./util.js";
@@ -31,8 +47,18 @@ Fix
                             working and stops it when idle or at a hard cap
   wait-file <path>...       return when a state file changes, instead of sleeping
 
+Enforce (hooks: every session, every handover)
+  hooks install [path]      merge the enforcement hooks into .claude/settings.json
+                            (--agent gemini, --local, --user); keeps other hooks
+  doctor [path]             exit 1 when enforcement is off (CI, session self-check)
+  handover [path]           print the block every handover prompt must carry
+  verify-handover <file>    exit 1 when a handover prompt lacks that block
+  speedup add|done|list     open speedups, carried into sessions and handovers
+  guard -- <cmd>            the hook policy as a wrapper, for agents without hooks
+  hook <event>              run one hook event (stdin JSON), for manual wiring
+
 Set up
-  init [path]               install the agent skill and the AGENTS.md section
+  init [path]               install the skill, the AGENTS.md section and the hooks
 
 Options
   -h, --help                help (also: <command> --help)
@@ -47,6 +73,13 @@ const COMMANDS: Record<string, { help: string; run: (argv: string[]) => number |
   "wait-active": { help: WAIT_HELP, run: waitActiveCommand },
   "wait-file": { help: WAIT_FILE_HELP, run: waitFileCommand },
   init: { help: INIT_HELP, run: initCommand },
+  hooks: { help: HOOKS_HELP, run: hooksCommand },
+  doctor: { help: DOCTOR_HELP, run: doctorCommand },
+  handover: { help: HANDOVER_HELP, run: handoverCommand },
+  "verify-handover": { help: VERIFY_HELP, run: verifyHandoverCommand },
+  speedup: { help: SPEEDUP_HELP, run: speedupCommand },
+  guard: { help: GUARD_HELP, run: guardCommand },
+  hook: { help: HOOK_HELP, run: hookCommand },
 };
 
 async function main(argv: string[]): Promise<number> {
@@ -81,6 +114,12 @@ async function main(argv: string[]): Promise<number> {
     throw e;
   }
 }
+
+// `holy-time-is-money ... | head` closes the pipe early: that is not an error.
+process.stdout.on("error", (e: NodeJS.ErrnoException) => {
+  if (e.code === "EPIPE") process.exit(process.exitCode ?? 0);
+  throw e;
+});
 
 main(process.argv.slice(2)).then(
   (code) => {
