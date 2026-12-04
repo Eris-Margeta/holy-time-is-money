@@ -7,7 +7,22 @@ goes, stop killing work that is still working, find caches that do nothing.
 npx holy-time-is-money audit
 ```
 
-Node 18+. No runtime dependencies. Linux and macOS. Short name: `htim`.
+Node 18+ or Bun 1.1+. No runtime dependencies. Linux and macOS. Short name: `htim`.
+
+## Install: npm or bun
+
+The same package runs on Node 18+ and on Bun 1.1+; pick the tool you already use.
+
+| | npm (Node 18+) | bun (1.1+) |
+|---|---|---|
+| run once | `npx holy-time-is-money audit` | `bunx holy-time-is-money audit` |
+| run on the Bun runtime | | `bunx --bun holy-time-is-money audit` |
+| add to a project | `npm install -D holy-time-is-money` | `bun add -d holy-time-is-money` |
+| install globally | `npm install -g holy-time-is-money` | `bun add -g holy-time-is-money` |
+
+Plain `bunx` honours the package's `#!/usr/bin/env node` line (Node when it is
+installed); `bunx --bun` runs it on Bun itself. Both are tested in CI, as is the
+packed tarball under `npx` and `bunx`.
 
 The method, the chapters and runnable examples are in the repository:
 <https://github.com/Eris-Margeta/holy-time-is-money>

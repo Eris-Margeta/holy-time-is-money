@@ -1,4 +1,4 @@
-// holy-time-is-money 0.2.0 hook runtime. Generated: do not edit.
+// holy-time-is-money 0.2.2 hook runtime. Generated: do not edit.
 // Update with: npx holy-time-is-money hooks install    Check with: npx holy-time-is-money doctor
 // The hook runtime: the code an agent's hooks run on every tool call, every
 // session start and every prompt. It is copied verbatim into a project
@@ -18,7 +18,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-export const HOOK_VERSION = "0.2.0";
+export const HOOK_VERSION = "0.2.2";
 export const HANDOVER_START = "<!-- htim:handover:start -->";
 export const HANDOVER_END = "<!-- htim:handover:end -->";
 export const HANDOVER_HEADINGS = ["### Rules", "### Measured top wastes", "### Open speedups"];
@@ -29,6 +29,7 @@ export const DEFAULT_CONFIG = {
     foregroundSeconds: 120,
     slow: [],
     allow: [],
+    backgroundWrappers: [],
     handoverGate: true,
     handoverAgentTool: false,
     block: true,
@@ -289,10 +290,28 @@ export function defaultSlowKind(command, cfg) {
     return undefined;
 }
 /** Started detached from the session: the session does not wait for it. */
-export function isBackground(command, input) {
+function isWrapperSegment(seg, wrappers) {
+    const w = core(words(seg))[0];
+    if (w === undefined)
+        return false;
+    const word = w.replace(/^\.\//, "");
+    return wrappers.some((e) => {
+        const x = e.replace(/^\.\//, "");
+        return word === x || word.endsWith("/" + x);
+    });
+}
+export function isBackground(command, input, cfg) {
     if (input["run_in_background"] === true || input["is_background"] === true)
         return true;
     const c = command.trim();
+    const wr = cfg?.backgroundWrappers ?? [];
+    if (wr.length > 0) {
+        const segs = segments(command);
+        const wrapped = segs.filter((sg) => isWrapperSegment(sg, wr));
+        // A wrapper returns at once; any other slow step chained next to it is still foreground.
+        if (wrapped.length > 0 && defaultSlowKind(segs.filter((sg) => !wrapped.includes(sg)).join(" ; "), { ...DEFAULT_CONFIG, slow: [] }) === undefined)
+            return true;
+    }
     if (/(^|[^&])&\s*(disown\s*)?$/.test(c))
         return true;
     if (/(^|[;&|]\s*)(nohup|setsid|systemd-run|disown)\b/.test(c))
@@ -387,7 +406,7 @@ and pass the prompt (or the file) that contains it. Check a prompt file with
 /** PreToolUse policy for one shell command. */
 export function decideShell(command, input, steps, cfg, cwd) {
     const label = labelFor(command);
-    const bg = isBackground(command, input);
+    const bg = isBackground(command, input, cfg);
     const wrapped = isWrapped(command);
     const mode = bg ? "bg" : wrapped ? "wrapped" : "fg";
     if (cfg.handoverGate && isAgentLaunch(command)) {
@@ -580,22 +599,31 @@ export function sessionBlock(p, excludeSession) {
         lines.push(`- #${s.id} ${s.text}`);
     return lines.join("\n");
 }
-/** The block a handover prompt must contain. */
+/** Short rules for the handover block (full list: RULES, shown at session start). */
+export const HANDOVER_RULES = [
+    "Slow steps (build, tests, clone, deploy) never run in the foreground: run_in_background or `htim wait-active --limit <dur> --summary -- <cmd>`; a hook blocks them.",
+    "Nothing changed since the last result: reuse it. One failing test first (filter), then the full suite once.",
+    "No fixed timeouts or blind sleeps: wait on the process or `wait-file`. A running step is not a failure.",
+    "Logs to files; read exit code and last lines. Report slow loops as `SPEEDUP: <where> <cost> -> <fix>`.",
+    "Every handover prompt carries the block from `htim handover`.",
+];
+const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+/** The block a handover prompt must contain (compact, about 1.5 KB: top 3 wastes, open speedups count + top 3). */
 export function handoverBlock(p) {
-    const wastes = topWastes(readSteps(p.steps), { days: 14 });
+    const wastes = topWastes(readSteps(p.steps), { days: 14 }).slice(0, 3);
     const open = readSpeedups(p.speedups).filter((s) => s.status === "open");
     const lines = [
         HANDOVER_START,
         "## Wall time: carried over (holy-time-is-money)",
         "",
         "### Rules",
-        ...RULES.map((r) => `- ${r}`),
+        ...HANDOVER_RULES.map((r) => `- ${r}`),
         "",
         "### Measured top wastes",
-        ...(wastes.length === 0 ? ["- none measured yet"] : wastes.map(fmtWaste)),
+        ...(wastes.length === 0 ? ["- none measured yet"] : wastes.map((w, i) => clip(fmtWaste(w, i), 110))),
         "",
         "### Open speedups",
-        ...(open.length === 0 ? ["- none open"] : open.map((s) => `- #${s.id} ${s.text}`)),
+        ...(open.length === 0 ? ["- none open"] : [`- ${open.length} open (htim speedup list); newest 3:`, ...open.slice(-3).map((s) => `- #${s.id} ${clip(s.text, 80)}`)]),
         HANDOVER_END,
     ];
     return lines.join("\n") + "\n";
@@ -684,7 +712,7 @@ export function runHook(ev, input, now = Date.now()) {
             return ok;
         const isShell = SHELL_TOOLS.has(tool) && command.length > 0;
         const label = isShell ? labelFor(command) : tool;
-        const mode = isShell ? (isBackground(command, ti) ? "bg" : isWrapped(command) ? "wrapped" : "fg") : "tool";
+        const mode = isShell ? (isBackground(command, ti, cfg) ? "bg" : isWrapped(command) ? "wrapped" : "fg") : "tool";
         const steps = readSteps(p.steps);
         const prior = history(steps, label);
         appendStep(p.steps, { at: now, session, tool, label, seconds, mode, status: ev === "post" ? "ok" : "fail" });

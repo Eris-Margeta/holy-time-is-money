@@ -43,6 +43,7 @@ where we measured them, and each one says how.
 ## Contents
 
 - [Four ways to waste less](#four-ways-to-waste-less)
+- [Install: npm or bun](#install-npm-or-bun)
 - [Quick start](#quick-start)
 - [The CLI](#the-cli)
 - [The chapters](#the-chapters)
@@ -66,6 +67,21 @@ Every practice in this repository does one of four things.
 
 And one rule above the four: **measure first.** A fix applied where no time
 is spent saves nothing.
+
+## Install: npm or bun
+
+The same package runs on Node 18+ and on Bun 1.1+; pick the tool you already use.
+
+| | npm (Node 18+) | bun (1.1+) |
+|---|---|---|
+| run once | `npx holy-time-is-money audit` | `bunx holy-time-is-money audit` |
+| run on the Bun runtime | | `bunx --bun holy-time-is-money audit` |
+| add to a project | `npm install -D holy-time-is-money` | `bun add -d holy-time-is-money` |
+| install globally | `npm install -g holy-time-is-money` | `bun add -g holy-time-is-money` |
+
+Plain `bunx` honours the package's `#!/usr/bin/env node` line (Node when it is
+installed); `bunx --bun` runs it on Bun itself. Both are tested in CI, as is the
+packed tarball under `npx` and `bunx`.
 
 ## Quick start
 

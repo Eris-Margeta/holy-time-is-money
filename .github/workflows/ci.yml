@@ -58,6 +58,28 @@ jobs:
           npx holy-time-is-money --help
           git init -q . && npx holy-time-is-money init . && npx holy-time-is-money doctor . --no-activity
 
+  bun:
+    name: CLI on Bun (suite + tarball smoke via npx and bunx)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/cli/package-lock.json
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+      - run: npm ci
+      - run: npm run test:bun
+      - name: npm pack == bun pm pack; tarball runs via npx, bunx and bunx --bun
+        run: npm run smoke
+
   examples:
     name: Examples
     runs-on: ubuntu-latest

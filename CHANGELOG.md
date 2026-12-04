@@ -4,7 +4,27 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 0.2.1
+## [0.2.2] - 2026-12-04
+
+Runs on npm and on Bun: one package, `npx holy-time-is-money` and `bunx holy-time-is-money`.
+
+### Added
+
+- `engines.bun` (`>=1.1`) next to `engines.node` (`>=18`).
+- `npm run test:bun`: the CLI test suite under `bun test` (87/87 on Bun 1.4.5).
+- `npm run smoke` (`scripts/smoke-pack.mjs`): `npm pack` and `bun pm pack` must ship the
+  same files; the tarball is installed with npm and with bun and run via `npx`, `bunx`
+  and `bunx --bun` (`--version`, `--help`, `init`, `doctor`, and a bad subcommand that
+  must exit non-zero).
+- CI: a Bun job (suite + tarball smoke) next to the Node 18/20/22 matrix.
+- README: install via npm and via bun, side by side.
+
+### Fixed
+
+- The committed `.claude/hooks/holy-time-is-money.mjs` in this repository was still the
+  0.2.0 runtime; regenerated (CI checks it with `git diff --exit-code`).
+
+## [0.2.1] - 2026-12-04
 
 - hooks: `backgroundWrappers` in `.htim.json`: project launchers that start their payload detached count as background, so the PreToolUse gate no longer blocks them (a bare foreground slow step is still blocked).
 
