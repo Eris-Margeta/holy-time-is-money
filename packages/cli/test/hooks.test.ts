@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   appendStep,
+  decideShell,
   DEFAULT_CONFIG,
   defaultSlowKind,
   handoverBlock,
@@ -493,4 +494,16 @@ test("top wastes rank by total wall time and skip short steps", () => {
     { at: now, session: "a", tool: "Bash", label: "d", seconds: 500, mode: "bg", status: "ok" },
   ];
   assert.deepEqual(topWastes(steps).map((w) => w.label), ["b", "a"]);
+});
+
+test("backgroundWrappers: configured wrapper counts as background, bare clone stays blocked", () => {
+  const cfg = { ...DEFAULT_CONFIG, backgroundWrappers: ["scripts/bg"] };
+  const wrapped = "/home/dev/project/scripts/bg W1-clone -- git clone https://x/y.git /tmp/y";
+  assert.ok(isBackground(wrapped, {}, cfg));
+  assert.ok(isBackground("./scripts/bg id -- npm test", {}, cfg));
+  assert.ok(!isBackground(wrapped, {}));
+  assert.ok(!isBackground("git clone https://x/y.git", {}, cfg));
+  assert.ok(!isBackground("scripts/bg id -- true && git clone https://x/y.git", {}, cfg));
+  assert.ok(decideShell(wrapped, {}, [], cfg, "/tmp").allow);
+  assert.ok(!decideShell("git clone https://x/y.git /tmp/y", {}, [], cfg, "/tmp").allow);
 });

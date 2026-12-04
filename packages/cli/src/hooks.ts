@@ -494,7 +494,8 @@ export async function guardCommand(argv: string[]): Promise<number> {
   const paths = pathsFor(dir);
   const command = p.command.join(" ");
   const ti: Record<string, unknown> = { command, run_in_background: p.flags.has("--background") };
-  const d = decideShell(command, ti, readSteps(paths.steps), loadConfig(dir), dir);
+  const gcfg = loadConfig(dir);
+  const d = decideShell(command, ti, readSteps(paths.steps), gcfg, dir);
   const at = Date.now();
   if (!d.allow) {
     appendStep(paths.steps, { at, session: "guard", tool: "guard", label: d.label, seconds: 0, mode: d.mode, status: "blocked" });
@@ -506,7 +507,7 @@ export async function guardCommand(argv: string[]): Promise<number> {
     child.on("error", () => res(127));
     child.on("exit", (code, sig) => res(code ?? (sig ? 143 : 1)));
   });
-  const mode = isBackground(command, ti) ? "bg" : isWrapped(command) ? "wrapped" : "fg";
+  const mode = isBackground(command, ti, gcfg) ? "bg" : isWrapped(command) ? "wrapped" : "fg";
   appendStep(paths.steps, { at, session: "guard", tool: "guard", label: labelFor(command), seconds: (Date.now() - at) / 1000, mode, status: rc === 0 ? "ok" : "fail" });
   return rc;
 }

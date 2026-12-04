@@ -36,6 +36,8 @@ export interface HtimConfig {
   /** Extra regexes (on the command) treated as slow / always allowed. */
   slow: string[];
   allow: string[];
+  /** Commands that start their payload detached and return at once (e.g. "scripts/bg"): matched on the command word, by exact value or path suffix. */
+  backgroundWrappers: string[];
   /** Block `claude -p`, `codex exec`, `gemini -p` without the handover block. */
   handoverGate: boolean;
   /** Also require the handover block in Claude Code subagent (Agent/Task) prompts. */
@@ -51,6 +53,7 @@ export const DEFAULT_CONFIG: HtimConfig = {
   foregroundSeconds: 120,
   slow: [],
   allow: [],
+  backgroundWrappers: [],
   handoverGate: true,
   handoverAgentTool: false,
   block: true,
@@ -327,9 +330,26 @@ export function defaultSlowKind(command: string, cfg: HtimConfig): string | unde
 }
 
 /** Started detached from the session: the session does not wait for it. */
-export function isBackground(command: string, input: Record<string, unknown>): boolean {
+function isWrapperSegment(seg: string, wrappers: string[]): boolean {
+  const w = core(words(seg))[0];
+  if (w === undefined) return false;
+  const word = w.replace(/^\.\//, "");
+  return wrappers.some((e) => {
+    const x = e.replace(/^\.\//, "");
+    return word === x || word.endsWith("/" + x);
+  });
+}
+
+export function isBackground(command: string, input: Record<string, unknown>, cfg?: Pick<HtimConfig, "backgroundWrappers">): boolean {
   if (input["run_in_background"] === true || input["is_background"] === true) return true;
   const c = command.trim();
+  const wr = cfg?.backgroundWrappers ?? [];
+  if (wr.length > 0) {
+    const segs = segments(command);
+    const wrapped = segs.filter((sg) => isWrapperSegment(sg, wr));
+    // A wrapper returns at once; any other slow step chained next to it is still foreground.
+    if (wrapped.length > 0 && defaultSlowKind(segs.filter((sg) => !wrapped.includes(sg)).join(" ; "), { ...DEFAULT_CONFIG, slow: [] }) === undefined) return true;
+  }
   if (/(^|[^&])&\s*(disown\s*)?$/.test(c)) return true;
   if (/(^|[;&|]\s*)(nohup|setsid|systemd-run|disown)\b/.test(c)) return true;
   if (/\b(tmux\s+new(-session)?\s+[^;|&]*-d|screen\s+-d?m)/.test(c)) return true;
@@ -432,7 +452,7 @@ and pass the prompt (or the file) that contains it. Check a prompt file with
 /** PreToolUse policy for one shell command. */
 export function decideShell(command: string, input: Record<string, unknown>, steps: Step[], cfg: HtimConfig, cwd: string): Decision {
   const label = labelFor(command);
-  const bg = isBackground(command, input);
+  const bg = isBackground(command, input, cfg);
   const wrapped = isWrapped(command);
   const mode = bg ? "bg" : wrapped ? "wrapped" : "fg";
 
@@ -761,7 +781,7 @@ export function runHook(ev: HookEvent, input: Record<string, unknown>, now = Dat
     if (seconds === undefined || !Number.isFinite(seconds)) return ok;
     const isShell = SHELL_TOOLS.has(tool) && command.length > 0;
     const label = isShell ? labelFor(command) : tool;
-    const mode = isShell ? (isBackground(command, ti) ? "bg" : isWrapped(command) ? "wrapped" : "fg") : "tool";
+    const mode = isShell ? (isBackground(command, ti, cfg) ? "bg" : isWrapped(command) ? "wrapped" : "fg") : "tool";
     const steps = readSteps(p.steps);
     const prior = history(steps, label);
     appendStep(p.steps, { at: now, session, tool, label, seconds, mode, status: ev === "post" ? "ok" : "fail" });

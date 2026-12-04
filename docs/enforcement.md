@@ -215,11 +215,18 @@ Committed in the project root. Every key is optional.
   "foregroundSeconds": 120,
   "slow": ["^\\./scripts/e2e\\.sh"],
   "allow": ["^make lint\\b"],
+  "backgroundWrappers": ["scripts/bg"],
   "handoverGate": true,
   "handoverAgentTool": false,
   "block": true
 }
 ```
+
+`backgroundWrappers` (default `[]`): commands that start their payload
+detached and return at once (a project's own `bg` launcher). A command whose
+command word is one of them (exact value or path suffix, `./` ignored) counts
+as background, so `scripts/bg id -- git clone ...` is allowed. A slow step
+chained next to the wrapper (`bg x -- true && git clone ...`) is still blocked.
 
 `block: false` keeps the timing and the feedback and stops blocking; doctor
 warns about it. Use it for a measuring week before turning blocks on, not as
