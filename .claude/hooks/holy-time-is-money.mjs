@@ -194,10 +194,26 @@ export function wrappedInner(command) {
     const m = /(?:\b(?:holy-time-is-money|htim)(?:\.m?js)?|holy-time-is-money\/\S*\/cli\.js)\s+wait-active\b[^]*?\s--\s+([^]*)$/.exec(command);
     return m ? m[1].trim() : undefined;
 }
+/** `tail -f`, `-F`, `--follow[=...]` (also inside a short-flag cluster): it waits, unlike a plain read. */
+function isTailFollow(t) {
+    if (basename(t[0] ?? "") !== "tail")
+        return false;
+    for (const w of t.slice(1)) {
+        if (w === "--")
+            break;
+        if (/^--follow(=.*)?$/.test(w))
+            return true;
+        if (/^-[A-Za-z]*[fF]/.test(w))
+            return true;
+    }
+    return false;
+}
 function segmentLabel(seg) {
     const t = core(words(seg));
     if (t.length === 0)
         return "";
+    if (isTailFollow(t))
+        return "tail -f";
     const parts = [basename(t[0]).replace(/^(\.\/)/, "")];
     for (let i = 1; i < t.length && parts.length < 3; i++) {
         const w = t[i];
@@ -240,7 +256,7 @@ export function labelFor(command) {
             continue;
         if (!first)
             first = l;
-        if (SETUP.has(w[0]) || CHEAP.has(basename(w[0])))
+        if (SETUP.has(w[0]) || (CHEAP.has(basename(w[0])) && l !== "tail -f"))
             continue;
         if (!labels.includes(l))
             labels.push(l);

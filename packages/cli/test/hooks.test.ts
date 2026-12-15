@@ -507,3 +507,23 @@ test("backgroundWrappers: configured wrapper counts as background, bare clone st
   assert.ok(decideShell(wrapped, {}, [], cfg, "/tmp").allow);
   assert.ok(!decideShell("git clone https://x/y.git /tmp/y", {}, [], cfg, "/tmp").allow);
 });
+
+test("labels: tail -f (-F, --follow) is its own step, plain tail stays tail, pipe-tail labels the producer", () => {
+  assert.equal(labelFor("tail -n 20 f"), "tail");
+  assert.equal(labelFor("tail -c 100 f"), "tail");
+  assert.equal(labelFor("tail -f x"), "tail -f");
+  assert.equal(labelFor("tail -F x"), "tail -f");
+  assert.equal(labelFor("tail --follow=name x"), "tail -f");
+  assert.equal(labelFor("tail -n 50 -f x"), "tail -f");
+  assert.equal(labelFor("npm test | tail -5"), "npm test");
+  assert.equal(labelFor("npm test 2>&1 | tail -f log"), "npm test");
+  assert.notEqual(labelFor("tail -n 20 f"), labelFor("tail -f f"));
+});
+
+test("PreToolUse: a slow history of tail -f does not block a plain tail -n", () => {
+  const { dir } = project();
+  installHooks(dir);
+  seed(dir, "tail -f", [180, 180, 180]);
+  assert.equal(fireClean(dir, "PreToolUse", bash("tail -n 20 f")).code, 0);
+  assert.equal(fireClean(dir, "PreToolUse", bash("tail -f f")).code, 2);
+});

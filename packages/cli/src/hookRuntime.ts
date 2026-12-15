@@ -238,9 +238,21 @@ export function wrappedInner(command: string): string | undefined {
   return m ? m[1]!.trim() : undefined;
 }
 
+/** `tail -f`, `-F`, `--follow[=...]` (also inside a short-flag cluster): it waits, unlike a plain read. */
+function isTailFollow(t: string[]): boolean {
+  if (basename(t[0] ?? "") !== "tail") return false;
+  for (const w of t.slice(1)) {
+    if (w === "--") break;
+    if (/^--follow(=.*)?$/.test(w)) return true;
+    if (/^-[A-Za-z]*[fF]/.test(w)) return true;
+  }
+  return false;
+}
+
 function segmentLabel(seg: string): string {
   const t = core(words(seg));
   if (t.length === 0) return "";
+  if (isTailFollow(t)) return "tail -f";
   const parts = [basename(t[0]!).replace(/^(\.\/)/, "")];
   for (let i = 1; i < t.length && parts.length < 3; i++) {
     const w = t[i]!;
@@ -279,7 +291,7 @@ export function labelFor(command: string): string {
     const l = segmentLabel(head);
     if (STRUCTURE.has(w[0]!)) continue;
     if (!first) first = l;
-    if (SETUP.has(w[0]!) || CHEAP.has(basename(w[0]!))) continue;
+    if (SETUP.has(w[0]!) || (CHEAP.has(basename(w[0]!)) && l !== "tail -f")) continue;
     if (!labels.includes(l)) labels.push(l);
   }
   const label = labels.length > 0 ? labels.join(" && ") : first;
