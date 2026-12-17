@@ -195,3 +195,29 @@ test("output is passed through byte-identical, stdout and stderr (CLI)", () => {
   assert.equal(r.stdout, "a\0bÿ partial" + "\x01\x02\x03\n\r" + "x".repeat(300000));
   assert.equal(r.stderr, "err1\n");
 });
+
+test("exited child with background descendant holding stdout/stderr does not hang (CLI)", () => {
+  const r = cli(["wait-active", "--limit", "1s", "--hard", "3s", "--", "bash", "-c", "sleep 20 & echo hi; exit 7"]);
+  assert.equal(r.code, 7, r.stderr);
+  assert.ok(r.seconds < 3, `took ${r.seconds}s, expected < 3s`);
+  assert.match(r.stdout, /^hi\n$/);
+});
+
+test("hard-cap kill does not hang when a detached descendant keeps stdout/stderr open (CLI)", () => {
+  const dir = tmp();
+  const pidFile = join(dir, "detached.pid");
+  const script = `const {spawn}=require("child_process"); const c=spawn(process.execPath,["-e","setTimeout(()=>{},20000)"],{detached:true,stdio:["ignore",1,2]}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); setInterval(()=>console.log("tick"), 200);`;
+  try {
+    const r = cli(["wait-active", "--limit", "1s", "--idle", "1s", "--hard", "2s", "--grace", "1s", "--", process.execPath, "-e", script]);
+    assert.equal(r.code, 124, r.stderr);
+    assert.ok(r.seconds < 6, `took ${r.seconds}s, expected < 6s (hard cap 2s)`);
+    assert.match(r.stderr, /hard cap/);
+  } finally {
+    try {
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      if (pid > 0) process.kill(pid, "SIGKILL");
+    } catch {
+      // Already exited.
+    }
+  }
+});
