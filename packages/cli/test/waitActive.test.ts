@@ -173,3 +173,51 @@ test("proc: cpuDelta counts new pids in full and ignores vanished ones", () => {
   const now = new Map([[1, 5.5], [3, 0.25]]);
   assert.equal(cpuDelta(prev, now), 0.75);
 });
+
+test("output counts as activity: a quiet child that prints every second outlives the idle window (CLI)", () => {
+  const talker = [process.execPath, "-e", "let n=0;const t=setInterval(()=>{console.log('tick '+(++n));if(n==6){clearInterval(t);process.exit(3)}},1000)"];
+  const r = cli(["wait-active", "--limit", "1s", "--idle", "2s", "--hard", "30s", "--summary", "--", ...talker]);
+  assert.equal(r.code, 3, r.stderr);
+  assert.ok(r.seconds >= 5.5, `ran ${r.seconds}s`);
+  assert.match(r.stderr, /not idle/);
+});
+
+test("a silent sleeping child is still stopped as idle (CLI)", () => {
+  const r = cli(["wait-active", "--limit", "1s", "--idle", "1s", "--hard", "30s", "--", ...idle(30)]);
+  assert.equal(r.code, 124, r.stderr);
+  assert.match(r.stderr, /no activity/);
+});
+
+test("output is passed through byte-identical, stdout and stderr (CLI)", () => {
+  const src = "process.stdout.write('a\\0b\\xff partial');process.stderr.write('err1\\n');process.stdout.write(Buffer.from([1,2,3,10,13]));process.stdout.write('x'.repeat(300000))";
+  const r = cli(["wait-active", "--limit", "10s", "--", process.execPath, "-e", src]);
+  assert.equal(r.code, 0);
+  assert.equal(r.stdout, "a\0bÿ partial" + "\x01\x02\x03\n\r" + "x".repeat(300000));
+  assert.equal(r.stderr, "err1\n");
+});
+
+test("exited child with background descendant holding stdout/stderr does not hang (CLI)", () => {
+  const r = cli(["wait-active", "--limit", "1s", "--hard", "3s", "--", "bash", "-c", "sleep 20 & echo hi; exit 7"]);
+  assert.equal(r.code, 7, r.stderr);
+  assert.ok(r.seconds < 3, `took ${r.seconds}s, expected < 3s`);
+  assert.match(r.stdout, /^hi\n$/);
+});
+
+test("hard-cap kill does not hang when a detached descendant keeps stdout/stderr open (CLI)", () => {
+  const dir = tmp();
+  const pidFile = join(dir, "detached.pid");
+  const script = `const {spawn}=require("child_process"); const c=spawn(process.execPath,["-e","setTimeout(()=>{},20000)"],{detached:true,stdio:["ignore",1,2]}); require("fs").writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); setInterval(()=>console.log("tick"), 200);`;
+  try {
+    const r = cli(["wait-active", "--limit", "1s", "--idle", "1s", "--hard", "2s", "--grace", "1s", "--", process.execPath, "-e", script]);
+    assert.equal(r.code, 124, r.stderr);
+    assert.ok(r.seconds < 6, `took ${r.seconds}s, expected < 6s (hard cap 2s)`);
+    assert.match(r.stderr, /hard cap/);
+  } finally {
+    try {
+      const pid = Number(readFileSync(pidFile, "utf8"));
+      if (pid > 0) process.kill(pid, "SIGKILL");
+    } catch {
+      // Already exited.
+    }
+  }
+});

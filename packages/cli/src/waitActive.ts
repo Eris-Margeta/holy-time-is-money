@@ -1,9 +1,10 @@
 // wait-active: a time limit that does not kill work that is still working.
 //
 // Up to --limit the command runs untouched. Past the limit it keeps running
-// while it is ACTIVE: its process tree used CPU, or a watched file changed,
-// within the last --idle seconds. It is stopped only when it has been idle
-// that long, or when it reaches the hard cap.
+// while it is ACTIVE: its process tree used CPU, a watched file changed, or it
+// wrote output (stdout/stderr, passed through unchanged) within the last
+// --idle seconds. It is stopped only when it has been idle that long, or when
+// it reaches the hard cap.
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { cpuByPid, cpuDelta, members, readProcTable } from "./proc.js";
@@ -62,11 +63,27 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
     const t0 = Date.now();
     const elapsed = (): number => (Date.now() - t0) / 1000;
     // detached: the command leads its own session and process group, so the whole tree can be signalled.
-    const child = spawn(o.cmd[0]!, o.cmd.slice(1), { stdio: o.stdio ?? "inherit", detached: true });
+    const passthrough = (o.stdio ?? "inherit") === "inherit";
+    const child = spawn(o.cmd[0]!, o.cmd.slice(1), {
+      stdio: passthrough ? ["inherit", "pipe", "pipe"] : o.stdio,
+      detached: true,
+    });
+    let lastOutput = 0;
+    if (passthrough) {
+      // Output is activity. pipe() forwards chunks as they come and honours backpressure.
+      child.stdout?.on("data", () => (lastOutput = Date.now()));
+      child.stderr?.on("data", () => (lastOutput = Date.now()));
+      child.stdout?.pipe(process.stdout, { end: false });
+      child.stderr?.pipe(process.stderr, { end: false });
+    }
     let killed: WaitResult["killed"] = null;
     let extended = false;
     let done = false;
+    let finishing = false;
     let timer: NodeJS.Timeout | undefined;
+    let killTimer: NodeJS.Timeout | undefined;
+    let drainTimer: NodeJS.Timeout | undefined;
+    const PIPE_DRAIN_MS = 250;
 
     const signalTree = (sig: NodeJS.Signals): void => {
       const pid = child.pid;
@@ -92,14 +109,53 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
     process.on("SIGTERM", onTerm);
     process.on("SIGHUP", onHup);
 
+    const detachStreams = (): void => {
+      if (child.stdout) {
+        child.stdout.unpipe(process.stdout);
+        child.stdout.destroy();
+      }
+      if (child.stderr) {
+        child.stderr.unpipe(process.stderr);
+        child.stderr.destroy();
+      }
+    };
+
     const finish = (code: number): void => {
       if (done) return;
       done = true;
       if (timer) clearInterval(timer);
+      if (killTimer) clearTimeout(killTimer);
+      if (drainTimer) clearTimeout(drainTimer);
+      detachStreams();
       process.off("SIGINT", onInt);
       process.off("SIGTERM", onTerm);
       process.off("SIGHUP", onHup);
       resolve({ code, killed, extended, elapsed: elapsed() });
+    };
+
+    const drainAndFinish = (code: number): void => {
+      if (finishing || done) return;
+      finishing = true;
+      if (timer) clearInterval(timer);
+      const pending = [child.stdout, child.stderr].filter(
+        (s): s is NonNullable<typeof s> => s !== null && !s.readableEnded && !s.destroyed,
+      );
+      if (pending.length === 0) {
+        finish(code);
+        return;
+      }
+      let left = pending.length;
+      drainTimer = setTimeout(() => finish(code), PIPE_DRAIN_MS);
+      for (const s of pending) {
+        let settled = false;
+        const onDone = (): void => {
+          if (settled) return;
+          settled = true;
+          if (--left <= 0) finish(code);
+        };
+        s.once("end", onDone);
+        s.once("close", onDone);
+      }
     };
 
     child.on("error", (err: NodeJS.ErrnoException) => {
@@ -109,7 +165,7 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
 
     child.on("exit", (code, sig) => {
       if (!killed) {
-        finish(code ?? 128 + signalNumber(sig));
+        drainAndFinish(code ?? 128 + signalNumber(sig));
         return;
       }
       // We stopped it. Give the rest of the tree the grace period, then make sure.
@@ -120,7 +176,7 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
         if (left === 0 || Date.now() >= deadline) {
           clearInterval(sweep);
           if (left > 0) signalTree("SIGKILL");
-          finish(124);
+          drainAndFinish(124);
         }
       }, 100);
     });
@@ -130,7 +186,8 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
       if (timer) clearInterval(timer);
       log(`wait-active: stopped at ${fmtDur(elapsed())}: ${detail} (limit ${fmtDur(o.limit)})`);
       signalTree("SIGTERM");
-      setTimeout(() => signalTree("SIGKILL"), o.grace * 1000).unref();
+      killTimer = setTimeout(() => signalTree("SIGKILL"), o.grace * 1000);
+      killTimer.unref();
     };
 
     if (child.pid === undefined) return; // "error" will fire.
@@ -148,7 +205,8 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
       const files = fileSignature(o.watch);
       const cpuActive = (used / span) * 100 >= o.minCpuPct;
       const fileActive = files !== prevFiles;
-      if (cpuActive || fileActive) lastActive = now;
+      const outActive = lastOutput > prevAt;
+      if (cpuActive || fileActive || outActive) lastActive = now;
       prevCpu = cpuNow;
       prevFiles = files;
       prevAt = now;
@@ -166,7 +224,9 @@ export function waitActive(o: WaitOptions): Promise<WaitResult> {
           ? `CPU ${used.toFixed(1)}s in the last ${fmtDur(span)}`
           : fileActive
             ? "a watched file changed"
-            : `last activity ${fmtDur(idleFor)} ago`;
+            : outActive
+              ? `output in the last ${fmtDur(span)}`
+              : `last activity ${fmtDur(idleFor)} ago`;
         log(`wait-active: limit ${fmtDur(o.limit)} passed, not idle (${what}); extending, hard cap ${fmtDur(o.hard)}`);
       }
     }, o.poll * 1000);
@@ -177,12 +237,13 @@ export const WAIT_HELP = `Usage: holy-time-is-money wait-active --limit <dur> [o
 
 Run a command under a soft time limit. Up to the limit nothing happens. Past
 the limit the command keeps running while it is active (its process tree is
-using CPU, or a watched file is changing). It is stopped when it has been idle
-for --idle, or when it reaches the hard cap.
+using CPU, a watched file is changing, or it prints output). It is stopped
+when it has been idle for --idle, or when it reaches the hard cap.
 
 Options:
   --limit <dur>      soft limit (required): 900, 900s, 15m, 1h
   --idle <dur>       past the limit, stop after this long without activity
+                     (activity = CPU, a watched file change, or output)
                      (default 5m, never more than the limit)
   --hard <dur>       absolute cap (default: 4 x limit)
   --hard-mult <n>    absolute cap as a multiple of the limit (default 4)
