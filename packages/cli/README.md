@@ -188,6 +188,17 @@ exits 1 when a prompt file lacks it.
 
 Open speedups, carried into every session start and handover block.
 
+### `idle check|reason|reasons|report`
+
+Idle resources are waste: every resource is used unless it is not needed, and
+not needed requires a reason. Declare resources in `.htim/resources.tsv`
+(name, kind, probe, optional cost_per_hour, optional grace_min; tab-separated).
+A probe exits 0 and prints `busy` or `idle`; anything else is `unknown`, never
+busy. `check --strict` exits 1 with `IDLE-NO-REASON <resource> <minutes> ...`
+for idle past grace without a non-expired `htim idle reason`. `report` shows
+busy %, idle hours explained/unexplained and the cost of unexplained idle.
+The handover block carries unexplained idle since the last handover.
+
 ### `guard -- <command>`, `hook <event>`
 
 `guard` applies the hook policy as a wrapper, for agents without hooks.

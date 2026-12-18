@@ -635,6 +635,9 @@ export function closeSpeedup(path: string, id: number, note = "", now = Date.now
   return true;
 }
 
+/** The idle-resources rule: in the session-start rules and the handover block. */
+export const IDLE_RULE = "Every resource is used unless not needed; not needed requires `htim idle reason`.";
+
 export const RULES = [
   "Slow steps (builds, test suites, clones, worktree add, deploys, anything measured slow) never run in the foreground: run_in_background, or `npx holy-time-is-money wait-active --limit <dur> --summary -- <cmd>`. A hook blocks them otherwise.",
   "Before rerunning anything long, say what changed since its last result. Nothing changed: reuse the result.",
@@ -644,6 +647,7 @@ export const RULES = [
   "A step that is still running is not a failure: keep waiting while it is active, report its real result.",
   "Report a slow loop as `SPEEDUP: <where> <cost now> -> <fix>`; record it with `npx holy-time-is-money speedup add \"...\"`.",
   "Every handover prompt carries the block from `npx holy-time-is-money handover`; agent launches without it are blocked.",
+  IDLE_RULE,
 ];
 
 export interface Paths {
@@ -688,8 +692,11 @@ export const HANDOVER_RULES = [
 
 const clip = (t: string, n: number): string => (t.length > n ? t.slice(0, n - 1) + "…" : t);
 
-/** The block a handover prompt must contain (compact, about 1.5 KB: top 3 wastes, open speedups count + top 3). */
-export function handoverBlock(p: Paths): string {
+/**
+ * The block a handover prompt must contain (compact, about 1.5 KB: top 3 wastes, open speedups count + top 3,
+ * idle resources). `idle`: the lines on unexplained idle since the last handover (computed by the CLI).
+ */
+export function handoverBlock(p: Paths, idle: string[] = []): string {
   const wastes = topWastes(readSteps(p.steps), { days: 14 }).slice(0, 3);
   const open = readSpeedups(p.speedups).filter((s) => s.status === "open");
   const lines = [
@@ -704,6 +711,10 @@ export function handoverBlock(p: Paths): string {
     "",
     "### Open speedups",
     ...(open.length === 0 ? ["- none open"] : [`- ${open.length} open (htim speedup list); newest 3:`, ...open.slice(-3).map((s) => `- #${s.id} ${clip(s.text, 80)}`)]),
+    "",
+    "### Idle resources",
+    `- ${IDLE_RULE}`,
+    ...idle.map((l) => clip(l, 110)),
     HANDOVER_END,
   ];
   return lines.join("\n") + "\n";

@@ -18,6 +18,7 @@ import {
   VERIFY_HELP,
   verifyHandoverCommand,
 } from "./hooks.js";
+import { IDLE_HELP, idleCommand } from "./idle.js";
 import { INIT_HELP, initCommand } from "./init.js";
 import { TIME_HELP, timeCommand } from "./ledger.js";
 import { UsageError } from "./util.js";
@@ -54,6 +55,8 @@ Enforce (hooks: every session, every handover)
   handover [path]           print the block every handover prompt must carry
   verify-handover <file>    exit 1 when a handover prompt lacks that block
   speedup add|done|list     open speedups, carried into sessions and handovers
+  idle check|reason|report  idle resources are waste: probe declared resources;
+                            idle needs a reason (check --strict exits 1)
   guard -- <cmd>            the hook policy as a wrapper, for agents without hooks
   hook <event>              run one hook event (stdin JSON), for manual wiring
 
@@ -78,6 +81,7 @@ const COMMANDS: Record<string, { help: string; run: (argv: string[]) => number |
   handover: { help: HANDOVER_HELP, run: handoverCommand },
   "verify-handover": { help: VERIFY_HELP, run: verifyHandoverCommand },
   speedup: { help: SPEEDUP_HELP, run: speedupCommand },
+  idle: { help: IDLE_HELP, run: idleCommand },
   guard: { help: GUARD_HELP, run: guardCommand },
   hook: { help: HOOK_HELP, run: hookCommand },
 };

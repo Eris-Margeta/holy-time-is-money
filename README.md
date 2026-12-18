@@ -46,6 +46,7 @@ where we measured them, and each one says how.
 - [Install: npm or bun](#install-npm-or-bun)
 - [Quick start](#quick-start)
 - [The CLI](#the-cli)
+- [Idle resources are waste](#idle-resources-are-waste)
 - [The chapters](#the-chapters)
 - [Examples](#examples)
 - [For AI agents](#for-ai-agents)
@@ -147,6 +148,7 @@ Node 18 or newer. No dependencies. Linux and macOS.
 | `handover` / `verify-handover <file>` | Prints the block every handover prompt must carry / exits 1 when a prompt lacks it. |
 | `speedup add\|done\|list` | Open speedups, carried into every session start and handover. |
 | `guard -- <cmd>` | The hook policy as a wrapper, for agents without hooks. |
+| `idle check\|reason\|reasons\|report` | Probes the declared resources; an idle one needs a reason. `check --strict` exits 1 for unexplained idle past its grace. |
 
 ### `wait-active`: a limit that does not kill working processes
 
@@ -197,6 +199,64 @@ and does not put a number on what it did not measure. (The report above
 shows the format; the figures are illustrative.) → [docs/measure-first.md](docs/measure-first.md)
 
 Full reference: [packages/cli/README.md](packages/cli/README.md).
+
+## Idle resources are waste
+
+A build host, a CI runner or a worker pool that sits idle costs the same as one
+that works. The rule: **every resource is used unless it is not needed, and
+"not needed" requires a reason.** Nothing else flags idle capacity: a slow step
+shows up in the step log, an idle machine shows up nowhere. So declare the
+resources and probe them.
+
+`.htim/resources.tsv` (created with a documented header on the first
+`htim idle check`), one resource per line, tab-separated:
+
+| Column | |
+|---|---|
+| `name` | letters, digits, `.` `_` `-` |
+| `kind` | free text: `runner`, `build-host`, `worker-pool`, ... |
+| `probe` | shell command (`sh -c`, in the project dir, `HTIM_RESOURCE=<name>`). Exits 0 and prints `busy` or `idle`, optionally followed by a detail. Anything else (another exit code, other output, timeout) is `unknown`: counted and shown, never taken as busy. |
+| `cost_per_hour` | optional; the report prices unexplained idle with it |
+| `grace_min` | optional minutes idle before `check --strict` fails (default `--grace`, else 15) |
+
+Example probes (tabs between the columns):
+
+```
+# a self-hosted GitHub Actions runner: busy while it runs a job
+ci-runner-1  runner       gh api repos/OWNER/REPO/actions/runners --jq '.runners[]|select(.name=="ci-runner-1")|if .busy then "busy" else "idle" end'  0.80  15
+# a build Mac: busy while xcodebuild or a queued job runs
+build-mac    build-host   ssh build-mac 'pgrep -q xcodebuild && echo busy xcodebuild || echo idle'  2.50  20
+# a worker pool: busy while any worker has a job
+workers      worker-pool  n=$(redis-cli llen jobs:active) || exit 1; [ "$n" -gt 0 ] && echo "busy $n jobs" || echo idle
+```
+
+A probe that reports `busy` must mean real work: a job that fails every run
+"keeps the machine busy" and is still waste; probe for jobs that make progress.
+
+```
+htim idle check [--strict] [--grace <min>] [--timeout <dur>]   # probe all (parallel, 20s cap each), append .htim/idle.tsv
+htim idle reason <resource> "<why not needed>" [--until <dur>] # explain it (>= 10 chars; default 2h, max 7d)
+htim idle reasons                                              # list, expired ones marked
+htim idle report [--since <dur>]                               # busy %, idle h explained/unexplained, cost
+```
+
+```
+$ htim idle check --strict
+busy    ci-runner-1  1 job
+idle    build-mac    idle 2.3 h, no reason (grace 20m 00s)
+IDLE-NO-REASON build-mac 138m -> use it or: htim idle reason build-mac "<why not needed>" --until <dur>
+idle check: 1 busy, 1 idle (1 without reason past grace), 0 unknown
+$ echo $?
+1
+```
+
+An idle resource counts as idle from the first idle sample after its last busy
+one; an expired reason stops counting, so the same idle machine fails again.
+Run `htim idle check --strict` on a schedule (cron, a systemd timer, CI) so
+idle capacity fails loudly. `htim handover` carries an "Idle resources"
+section (unexplained idle per resource since the last handover), and the
+session-start rules carry the rule line. The files sit next to
+`.htim/steps.tsv` (`HTIM_STEPS` moves all of them).
 
 ## The chapters
 

@@ -371,6 +371,7 @@ test("SessionStart injects rules, top wastes of earlier sessions and open speedu
     const ctx = JSON.parse(r.stdout).hookSpecificOutput as { hookEventName: string; additionalContext: string };
     assert.equal(ctx.hookEventName, "SessionStart");
     assert.match(ctx.additionalContext, /never run in the foreground/);
+    assert.match(ctx.additionalContext, /Every resource is used unless not needed; not needed requires `htim idle reason`/);
     assert.match(ctx.additionalContext, /1\. npm test: 2 runs, 9m 40s total/);
     assert.match(ctx.additionalContext, /2\. cargo build/);
     assert.doesNotMatch(ctx.additionalContext, /mine/, "the current session is not an earlier one");
