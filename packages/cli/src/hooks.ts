@@ -23,6 +23,7 @@ import {
   readSteps,
   verifyHandoverText,
 } from "./hookRuntime.js";
+import { handoverIdleLines, markHandover } from "./idle.js";
 import { fmtDur, one, parseArgs, parseDuration, UsageError } from "./util.js";
 
 export const SCRIPT_NAME = "holy-time-is-money.mjs";
@@ -387,7 +388,8 @@ export function doctorCommand(argv: string[]): number {
 export const HANDOVER_HELP = `Usage: holy-time-is-money handover [path]
 
 Print the block every handover prompt must contain: the rules, the measured
-top wastes from .htim/steps.tsv and the open speedups from .htim/speedups.tsv,
+top wastes from .htim/steps.tsv, the open speedups from .htim/speedups.tsv and
+unexplained idle resources since the last handover (htim idle),
 between ${"<!-- htim:handover:start -->"} and ${"<!-- htim:handover:end -->"}.
 
   npx holy-time-is-money handover >> brief.md
@@ -398,7 +400,9 @@ prompt (or a file the command reads) lacks it.`;
 
 export function handoverCommand(argv: string[]): number {
   const p = parseArgs(argv, {});
-  process.stdout.write(handoverBlock(pathsFor(dirOf(p))));
+  const dir = dirOf(p);
+  process.stdout.write(handoverBlock(pathsFor(dir), handoverIdleLines(dir)));
+  markHandover(dir);
   return 0;
 }
 

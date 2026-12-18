@@ -4,6 +4,23 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `htim idle`: idle resources are waste. Every resource is used unless it is not needed;
+  not needed requires a reason. Resources are declared in `.htim/resources.tsv` (name,
+  kind, probe, optional cost_per_hour, optional grace_min); a probe prints `busy` or
+  `idle`, anything else is `unknown` (counted, never busy).
+  - `idle check [--strict] [--grace <min>] [--timeout <dur>]`: runs the probes in parallel
+    with a bounded timeout each, appends `.htim/idle.tsv`; `--strict` exits 1 and prints
+    `IDLE-NO-REASON <resource> <minutes> -> ...` for idle past grace without a reason.
+  - `idle reason <resource> "<why>" [--until <dur>]` (default 2h, max 7d, at least 10
+    characters), `idle reasons` (expired ones marked), `idle report [--since <dur>]`
+    (busy %, idle hours explained/unexplained, cost of unexplained idle).
+- `htim handover`: an "Idle resources" section (the rule line and unexplained idle per
+  resource since the last handover). The SessionStart rules carry the same rule line.
+
 ## [0.2.2] - 2026-12-04
 
 Runs on npm and on Bun: one package, `npx holy-time-is-money` and `bunx holy-time-is-money`.
