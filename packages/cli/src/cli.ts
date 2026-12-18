@@ -58,6 +58,7 @@ Enforce (hooks: every session, every handover)
   speedup add|done|list     open speedups, carried into sessions and handovers
   idle check|reason|report  idle resources are waste: probe declared resources;
                             idle needs a reason (check --strict exits 1)
+                            a probe may print "asleep" (no work expected): never alarms
   bundle add|status|run|bisect
                             bundled CI: one full run per bundle of landed
                             changes, never twice on a green tree; bisect a red one

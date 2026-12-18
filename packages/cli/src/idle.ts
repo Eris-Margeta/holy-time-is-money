@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { IDLE_RULE, pathsFor } from "./hookRuntime.js";
 import { fmtDur, one, parseArgs, parseDuration, UsageError } from "./util.js";
 
-export type IdleState = "busy" | "idle" | "unknown";
+export type IdleState = "busy" | "idle" | "asleep" | "unknown";
 
 export interface Resource {
   name: string;
@@ -56,7 +56,9 @@ export const RESOURCES_HEADER = `# Resources that cost money while they sit idle
 #   name           letters, digits, . _ -
 #   kind           free text: runner, build-host, worker-pool, gpu, ...
 #   probe          shell command (sh -c, run in the project dir, env HTIM_RESOURCE=<name>);
-#                  exits 0 and prints "busy" or "idle", optionally followed by a detail.
+#                  exits 0 and prints "busy", "idle" or "asleep", optionally followed by a detail.
+#                  "asleep" = no work is expected on this resource right now: explained, never
+#                  alarms, and the idle grace starts again when the probe prints "idle" (wake).
 #                  Anything else (other exit code, other output, timeout) = unknown, never busy.
 #   cost_per_hour  optional number: report prices unexplained idle with it
 #   grace_min      optional minutes idle before strict check fails (default: --grace, 15)
@@ -108,7 +110,7 @@ export function readSamples(path: string): Sample[] {
   const out: Sample[] = [];
   for (const { f } of dataLines(path)) {
     const at = Date.parse(f[0] ?? "");
-    const state = f[2] === "busy" || f[2] === "idle" ? f[2] : "unknown";
+    const state = f[2] === "busy" || f[2] === "idle" || f[2] === "asleep" ? f[2] : "unknown";
     if (!Number.isFinite(at) || !f[1]) continue;
     out.push({ at, resource: f[1], state, detail: f[3] ?? "", reason: f[4] ?? "" });
   }
@@ -180,9 +182,9 @@ export function runProbe(probe: string, opts: { cwd: string; timeoutSec: number;
     child.on("close", (code, sig) => {
       if (timedOut) return;
       const first = out.trim().split("\n")[0] ?? "";
-      const m = /^(busy|idle)\b\s*(.*)$/.exec(first.trim());
+      const m = /^(busy|idle|asleep)\b\s*(.*)$/.exec(first.trim());
       if (code === 0 && m) return finish({ state: m[1] as IdleState, detail: oneLine(m[2] ?? "") });
-      const why = code !== 0 ? `exit ${code ?? sig}` : `output not busy/idle`;
+      const why = code !== 0 ? `exit ${code ?? sig}` : `output not busy/idle/asleep`;
       const shown = oneLine(first || err).slice(0, 120);
       finish({ state: "unknown", detail: shown ? `${why}: ${shown}` : why });
     });
@@ -195,7 +197,7 @@ export interface CheckRow {
   resource: Resource;
   state: IdleState;
   detail: string;
-  /** Seconds idle in the current streak (since the first idle sample after the last busy one). */
+  /** Seconds idle in the current streak (since the first idle sample after the last busy or asleep one). */
   idleSec: number;
   graceSec: number;
   reason?: Reason;
@@ -203,13 +205,13 @@ export interface CheckRow {
   noReason: boolean;
 }
 
-/** Seconds the resource has been idle, counting the sample at `now`; busy ends a streak, unknown does not. */
+/** Seconds the resource has been idle, counting the sample at `now`; busy and asleep end a streak, unknown does not. */
 export function idleStreak(samples: Sample[], resource: string, now: number): number {
   let start = now;
   for (let i = samples.length - 1; i >= 0; i--) {
     const s = samples[i]!;
     if (s.resource !== resource || s.at > now) continue;
-    if (s.state === "busy") break;
+    if (s.state === "busy" || s.state === "asleep") break;
     if (s.state === "idle") start = s.at;
   }
   return Math.max(0, (now - start) / 1000);
@@ -262,6 +264,7 @@ export interface ReportRow {
   costPerHour?: number;
   busySec: number;
   idleExplainedSec: number;
+  asleepSec: number;
   idleUnexplainedSec: number;
   unknownSec: number;
 }
@@ -280,13 +283,14 @@ export function idleReport(project: string, opts: { sinceSec?: number; sinceAt?:
   const samples = readSamples(ip.samples);
   const names = [...resources.map((r) => r.name), ...new Set(samples.map((s) => s.resource).filter((n) => !resources.some((r) => r.name === n)))];
   return names.map((name) => {
-    const row: ReportRow = { resource: name, costPerHour: resources.find((r) => r.name === name)?.costPerHour, busySec: 0, idleExplainedSec: 0, idleUnexplainedSec: 0, unknownSec: 0 };
+    const row: ReportRow = { resource: name, costPerHour: resources.find((r) => r.name === name)?.costPerHour, busySec: 0, idleExplainedSec: 0, asleepSec: 0, idleUnexplainedSec: 0, unknownSec: 0 };
     const mine = samples.filter((s) => s.resource === name && s.at <= now);
     mine.forEach((s, i) => {
       const end = Math.min(i + 1 < mine.length ? mine[i + 1]!.at : now, s.at + maxGap);
       const sec = (Math.min(end, now) - Math.max(s.at, since)) / 1000;
       if (sec <= 0) return;
       if (s.state === "busy") row.busySec += sec;
+      else if (s.state === "asleep") row.asleepSec += sec;
       else if (s.state === "unknown") row.unknownSec += sec;
       else if (s.reason) row.idleExplainedSec += sec;
       else row.idleUnexplainedSec += sec;
@@ -302,7 +306,8 @@ export function fmtReportRow(r: ReportRow, width: number): string {
   const total = r.busySec + r.idleExplainedSec + r.idleUnexplainedSec + r.unknownSec;
   const busy = total > 0 ? `${Math.round((r.busySec / total) * 100)}%` : "-";
   const c = r.costPerHour !== undefined ? `  cost ${((r.idleUnexplainedSec / 3600) * r.costPerHour).toFixed(2)}` : "";
-  return `${r.resource.padEnd(width)}  busy ${busy}  idle explained ${hours(r.idleExplainedSec)}  unexplained ${hours(r.idleUnexplainedSec)}  unknown ${hours(r.unknownSec)}${c}`;
+  const asleep = r.asleepSec > 0 ? `  asleep ${hours(r.asleepSec)}` : "";
+  return `${r.resource.padEnd(width)}  busy ${busy}  idle explained ${hours(r.idleExplainedSec)}  unexplained ${hours(r.idleUnexplainedSec)}  unknown ${hours(r.unknownSec)}${asleep}${c}`;
 }
 
 // ---------------------------------------------------------------- handover
@@ -341,8 +346,10 @@ export const IDLE_HELP = `Usage: holy-time-is-money idle <check|reason|reasons|r
 Idle resources are waste. ${IDLE_RULE}
 Declare the resources in .htim/resources.tsv (created with a documented header
 on the first check): name, kind, probe, optional cost_per_hour, optional
-grace_min, tab-separated. A probe exits 0 and prints "busy" or "idle" (+ an
-optional detail); anything else is "unknown": counted, never taken as busy.
+grace_min, tab-separated. A probe exits 0 and prints "busy", "idle" or "asleep"
+(+ an optional detail); anything else is "unknown": counted, never taken as busy.
+"asleep" means no work is expected on the resource: it never alarms, --strict
+passes, and the idle grace starts again when the probe prints "idle" (wake).
 
   idle check [--strict] [--grace <min>] [--timeout <dur>]
         run every probe (in parallel, each bounded by --timeout, default 20s),
@@ -397,7 +404,7 @@ export async function idleCommand(argv: string[]): Promise<number> {
     const bad = rows.filter((r) => r.noReason);
     for (const r of bad) out(noReasonLine(r));
     const unknown = rows.filter((r) => r.state === "unknown").length;
-    out(`idle check: ${rows.filter((r) => r.state === "busy").length} busy, ${rows.filter((r) => r.state === "idle").length} idle (${bad.length} without reason past grace), ${unknown} unknown`);
+    out(`idle check: ${rows.filter((r) => r.state === "busy").length} busy, ${rows.filter((r) => r.state === "idle").length} idle, ${rows.filter((r) => r.state === "asleep").length} asleep (${bad.length} without reason past grace), ${unknown} unknown`);
     return p.flags.has("--strict") && bad.length > 0 ? 1 : 0;
   }
 
