@@ -6,6 +6,21 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
+### Changed
+
+- Pragmatic hooks: less text per session, one ledger entry per slow label.
+  - Auto speedups: one entry per label with a counter and the cost of the day
+    (`[auto] <label>: Nx slow, cost=<s>s ...`), created only once the label costs 30 minutes
+    a day. Manual entries are unchanged.
+  - `speedup list` shows manual entries first, then the top auto entries by cost, 10 in all
+    (`--all` shows every row). The handover block lists the top 10 and counts manual entries only.
+  - `speedup close --auto` closes every open auto entry (a status change, rows stay);
+    `speedup reopen --auto` undoes it.
+  - SessionStart injects 5 lines. UserPromptSubmit prints its line once per session id.
+    PostToolUse feedback only for steps of 120 s or more (`minFeedbackSeconds` now defaults to 120).
+
 ### Added
 
 - `htim bundle`: bundled CI, one full run per bundle of landed changes instead of one per

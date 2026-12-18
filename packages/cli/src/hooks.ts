@@ -7,6 +7,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   addSpeedup,
+  bulkCloseAuto,
+  rankedOpen,
+  reopenAuto,
   appendStep,
   closeSpeedup,
   decideShell,
@@ -431,20 +434,22 @@ export function verifyHandoverCommand(argv: string[]): number {
   return 1;
 }
 
-export const SPEEDUP_HELP = `Usage: holy-time-is-money speedup <add|done|list> ...
+export const SPEEDUP_HELP = `Usage: holy-time-is-money speedup <add|done|list|close|reopen> ...
 
 Open speedups are carried into every session start and every handover block.
 
   speedup add "<where> <cost now> -> <fix>"
   speedup done <id> [--note "<before> -> <after>, how measured"]
-  speedup list [--all]
+  speedup list [--all]         default: manual entries, then the top auto entries by cost (10 in all)
+  speedup close --auto         close every open auto entry (status change; rows stay)
+  speedup reopen --auto        reopen the entries that close --auto closed
 
-The PostToolUse hook adds one automatically when a step is far slower than its
-median. File: .htim/speedups.tsv`;
+The PostToolUse hook keeps one auto entry per label (a counter and the cost of
+the day), created only once the label costs 30 minutes a day. File: .htim/speedups.tsv`;
 
 export function speedupCommand(argv: string[]): number {
   const [sub, ...rest] = argv;
-  const p = parseArgs(rest, { flags: ["--all"], values: ["--note", "--dir"] });
+  const p = parseArgs(rest, { flags: ["--all", "--auto"], values: ["--note", "--dir"] });
   const paths = pathsFor(resolve(one(p, "--dir") ?? "."));
   if (sub === "add") {
     const text = p.positionals.join(" ").trim();
@@ -460,8 +465,20 @@ export function speedupCommand(argv: string[]): number {
     process.stdout.write(`#${id} done\n`);
     return 0;
   }
+  if (sub === "close" || sub === "reopen") {
+    if (!p.flags.has("--auto")) throw new UsageError(`${sub} needs --auto (single entries: speedup done <id>)`);
+    const n = sub === "close" ? bulkCloseAuto(paths.speedups) : reopenAuto(paths.speedups);
+    process.stdout.write(`${sub === "close" ? "closed" : "reopened"} ${n} auto speedup${n === 1 ? "" : "s"}\n`);
+    return 0;
+  }
   if (sub === "list" || sub === undefined) {
-    for (const s of readSpeedups(paths.speedups)) if (p.flags.has("--all") || s.status === "open") process.stdout.write(`#${s.id} ${s.status.padEnd(4)}  ${s.text}\n`);
+    if (p.flags.has("--all")) {
+      for (const s of readSpeedups(paths.speedups)) process.stdout.write(`#${s.id} ${s.status.padEnd(4)}  ${s.text}\n`);
+      return 0;
+    }
+    const r = rankedOpen(paths.speedups);
+    for (const s of r.shown.slice(0, 10)) process.stdout.write(`#${s.id} ${s.status.padEnd(4)}  ${s.text}\n`);
+    if (r.shown.length > 10) process.stdout.write(`... ${r.shown.length - 10} more (htim speedup list --all)\n`);
     return 0;
   }
   throw new UsageError(`unknown speedup subcommand "${sub}"`);

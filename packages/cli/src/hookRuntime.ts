@@ -17,7 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realp
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const HOOK_VERSION = "0.2.2";
+export const HOOK_VERSION = "0.3.0";
 export const HANDOVER_START = "<!-- htim:handover:start -->";
 export const HANDOVER_END = "<!-- htim:handover:end -->";
 export const HANDOVER_HEADINGS = ["### Rules", "### Measured top wastes", "### Open speedups"];
@@ -49,7 +49,7 @@ export interface HtimConfig {
 export const DEFAULT_CONFIG: HtimConfig = {
   slowSeconds: 60,
   factor: 3,
-  minFeedbackSeconds: 10,
+  minFeedbackSeconds: 120,
   foregroundSeconds: 120,
   slow: [],
   allow: [],
@@ -531,18 +531,19 @@ export interface Feedback {
 
 /** PostToolUse: is this step worth telling the agent about? */
 export function feedbackFor(label: string, mode: string, seconds: number, prior: number[], cfg: HtimConfig): Feedback | undefined {
-  if (mode === "bg" || mode === "meta") return undefined;
+  if (mode !== "fg" && mode !== "wrapped") return undefined;
+  if (seconds < Math.max(cfg.minFeedbackSeconds, cfg.foregroundSeconds)) return undefined;
   const med = median(prior);
   if (prior.length >= 3 && seconds >= cfg.minFeedbackSeconds && seconds > cfg.factor * med) {
     return {
       message: `holy-time-is-money: "${label}" took ${fmt(seconds)}, ${(seconds / med).toFixed(1)}x its median ${fmt(med)} over ${prior.length} runs. Before running it again, find what changed: a cache that missed (look for hits=/misses=), a full rebuild where an incremental one would do, a whole suite where one test would do, or a lock/queue wait. Fix it or report it as SPEEDUP: ${label} ${fmt(seconds)} -> <fix>.`,
-      speedup: `${label}: ${fmt(seconds)} vs median ${fmt(med)} (n=${prior.length}) -> find what changed, fix, record before/after`,
+      speedup: "find what changed, fix, record before/after",
     };
   }
   if (mode === "fg" && seconds >= cfg.foregroundSeconds) {
     return {
       message: `holy-time-is-money: "${label}" held this session in the foreground for ${fmt(seconds)}. Run it in the background (run_in_background: true) or under \`npx holy-time-is-money wait-active --limit <dur> --summary -- <cmd>\`; from now on the PreToolUse hook blocks it in the foreground.`,
-      speedup: `${label}: held the session ${fmt(seconds)} in the foreground -> background or wait-active; then make it faster`,
+      speedup: "background or wait-active; then make it faster",
     };
   }
   return undefined;
@@ -635,6 +636,60 @@ export function closeSpeedup(path: string, id: number, note = "", now = Date.now
   return true;
 }
 
+// Auto entries: one per label, with a counter and the cost of the day.
+const AUTO_PREFIX = "[auto] ";
+const LEGACY_AUTO = /-> (find what changed, fix, record before\/after|background or wait-active; then make it faster)$/;
+export const AUTO_DAILY_SECONDS = 30 * 60;
+
+export const isAutoSpeedup = (s: Speedup): boolean => s.text.startsWith(AUTO_PREFIX) || LEGACY_AUTO.test(s.text.replace(/ \[done: [^\]]*\]$/, ""));
+export const speedupCost = (s: Speedup): number => Number(/cost=(\d+)s/.exec(s.text)?.[1] ?? 0);
+
+/** Create or update the one open auto entry of `label`, only when its cost today reaches 30 minutes. */
+export function upsertAutoSpeedup(path: string, label: string, steps: Step[], current: number, fix: string, cfg: HtimConfig, now = Date.now()): Speedup | undefined {
+  const since = now - 86400_000;
+  const slow = steps.filter((x) => x.label === label && x.at >= since && isMeasured(x) && x.seconds >= cfg.minFeedbackSeconds && x.mode !== "bg").map((x) => x.seconds);
+  slow.push(current);
+  const total = slow.reduce((a, b) => a + b, 0);
+  if (total < AUTO_DAILY_SECONDS) return undefined;
+  const text = `${AUTO_PREFIX}${label}: ${slow.length}x slow, cost=${Math.round(total)}s (${fmt(total)}) today -> ${fix}`.replace(/[\t\n\r]+/g, " ");
+  const all = readSpeedups(path);
+  const have = all.find((x) => x.status === "open" && x.text.startsWith(`${AUTO_PREFIX}${label}: `));
+  mkdirSync(dirname(path), { recursive: true });
+  if (have) {
+    appendFileSync(path, `${have.id}\t${new Date(now).toISOString()}\topen\t${text}\n`);
+    return { ...have, text };
+  }
+  return addSpeedup(path, text, now);
+}
+
+const BULK_NOTE = " [done: bulk-close auto]";
+
+/** Close (status change only, rows stay) every open auto entry. Returns how many. */
+export function bulkCloseAuto(path: string, now = Date.now()): number {
+  const open = readSpeedups(path).filter((x) => x.status === "open" && isAutoSpeedup(x));
+  if (open.length === 0) return 0;
+  const at = new Date(now).toISOString();
+  appendFileSync(path, open.map((x) => `${x.id}\t${at}\tdone\t${x.text}${BULK_NOTE}\n`).join(""));
+  return open.length;
+}
+
+/** Undo bulkCloseAuto: reopen the auto entries it closed. */
+export function reopenAuto(path: string, now = Date.now()): number {
+  const done = readSpeedups(path).filter((x) => x.status === "done" && x.text.endsWith(BULK_NOTE));
+  if (done.length === 0) return 0;
+  const at = new Date(now).toISOString();
+  appendFileSync(path, done.map((x) => `${x.id}\t${at}\topen\t${x.text.slice(0, -BULK_NOTE.length)}\n`).join(""));
+  return done.length;
+}
+
+/** What to show: manual open entries first (newest first), then auto entries by cost. */
+export function rankedOpen(path: string): { manual: Speedup[]; auto: Speedup[]; shown: Speedup[] } {
+  const open = readSpeedups(path).filter((x) => x.status === "open");
+  const manual = open.filter((x) => !isAutoSpeedup(x)).reverse();
+  const auto = open.filter(isAutoSpeedup).sort((a, b) => speedupCost(b) - speedupCost(a) || b.id - a.id);
+  return { manual, auto, shown: [...manual, ...auto] };
+}
+
 /** The idle-resources rule: in the session-start rules and the handover block. */
 export const IDLE_RULE = "Every resource is used unless not needed; not needed requires `htim idle reason`.";
 
@@ -669,15 +724,18 @@ export function pathsFor(project: string): Paths {
   };
 }
 
-/** The session-start block: rules, measured top wastes, open speedups. */
+/** The session-start block: 5 lines (rules, idle, top wastes, speedups). */
 export function sessionBlock(p: Paths, excludeSession?: string): string {
   const wastes = topWastes(readSteps(p.steps), { excludeSession });
-  const open = readSpeedups(p.speedups).filter((s) => s.status === "open");
-  const lines = ["## Wall time (holy-time-is-money, enforced by hooks)", "", ...RULES.map((r) => `- ${r}`), "", "Measured top wastes (.htim/steps.tsv, last 14 days, earlier sessions):"];
-  if (wastes.length === 0) lines.push("- none measured yet");
-  else lines.push(...wastes.map(fmtWaste));
-  lines.push("", `Open speedups (.htim/speedups.tsv): ${open.length}`);
-  for (const s of open.slice(0, 3)) lines.push(`- #${s.id} ${s.text}`);
+  const r = rankedOpen(p.speedups);
+  const lines = [
+    "## Wall time (htim hooks): slow steps (build, tests, clone, deploy) go in the background or `htim wait-active --limit <dur> --summary -- <cmd>`; a hook blocks them in the foreground. Nothing changed = reuse the result; one failing test first; no fixed timeouts or blind sleeps; logs to files.",
+    `Report slow loops with \`htim speedup add "<where> <cost> -> <fix>"\`; handovers carry \`htim handover\`. ${IDLE_RULE}`,
+    `Top wastes (14 d, earlier sessions): ${wastes.length === 0 ? "none measured yet" : wastes.map((w, i) => fmtWaste(w, i)).join("; ")}`,
+    `Open speedups: ${r.manual.length} manual, ${r.auto.length} auto (htim speedup list).`,
+  ];
+  const top = r.shown.slice(0, 3).map((s) => `#${s.id} ${clip(s.text, 100)}`);
+  if (top.length > 0) lines.push(`Top: ${top.join(" | ")}`);
   return lines.join("\n");
 }
 
@@ -698,7 +756,8 @@ const clip = (t: string, n: number): string => (t.length > n ? t.slice(0, n - 1)
  */
 export function handoverBlock(p: Paths, idle: string[] = []): string {
   const wastes = topWastes(readSteps(p.steps), { days: 14 }).slice(0, 3);
-  const open = readSpeedups(p.speedups).filter((s) => s.status === "open");
+  const r = rankedOpen(p.speedups);
+  const open = r.shown;
   const lines = [
     HANDOVER_START,
     "## Wall time: carried over (holy-time-is-money)",
@@ -710,7 +769,7 @@ export function handoverBlock(p: Paths, idle: string[] = []): string {
     ...(wastes.length === 0 ? ["- none measured yet"] : wastes.map((w, i) => clip(fmtWaste(w, i), 110))),
     "",
     "### Open speedups",
-    ...(open.length === 0 ? ["- none open"] : [`- ${open.length} open (htim speedup list); newest 3:`, ...open.slice(-3).map((s) => `- #${s.id} ${clip(s.text, 80)}`)]),
+    ...(open.length === 0 ? ["- none open"] : [`- ${r.manual.length} open manual (htim speedup list); top 10 by cost:`, ...open.slice(0, 10).map((s) => `- #${s.id} ${clip(s.text, 90)}`)]),
     "",
     "### Idle resources",
     `- ${IDLE_RULE}`,
@@ -822,7 +881,7 @@ export function runHook(ev: HookEvent, input: Record<string, unknown>, now = Dat
     const allowed = isShell && cfg.allow.some((a) => new RegExp(a).test(command));
     const fb = feedbackFor(label, allowed && mode === "fg" ? "allowed" : mode, seconds, prior, cfg);
     if (!fb) return ok;
-    addSpeedup(p.speedups, fb.speedup, now);
+    upsertAutoSpeedup(p.speedups, label, steps, seconds, fb.speedup, cfg, now);
     const evName = eventName(ev, input);
     return { code: 0, stdout: JSON.stringify({ decision: "block", reason: fb.message, hookSpecificOutput: { hookEventName: evName, additionalContext: fb.message } }), stderr: "" };
   }
@@ -843,7 +902,15 @@ export function runHook(ev: HookEvent, input: Record<string, unknown>, now = Dat
     return { code: 0, stdout: context(ev, input, block), stderr: "" };
   }
 
-  // prompt: one line, cheap.
+  // prompt: one line, once per session id.
+  const mark = startFile(p, `prompt-${session}`);
+  if (existsSync(mark)) return ok;
+  try {
+    mkdirSync(p.runDir, { recursive: true });
+    writeFileSync(mark, String(now));
+  } catch {
+    /* no marker: the line repeats, harmless */
+  }
   const w = topWastes(readSteps(p.steps), { limit: 1 })[0];
   const line = `[holy-time-is-money] slow steps run in background or under wait-active (foreground is blocked); handover prompts carry \`npx holy-time-is-money handover\`.${w ? ` Top waste: ${w.label} ${fmt(w.total)}.` : ""}`;
   return { code: 0, stdout: context(ev, input, line), stderr: "" };
