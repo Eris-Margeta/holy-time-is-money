@@ -166,3 +166,67 @@ test("idle check without resources.tsv writes the documented header and exits 0"
   assert.match(r.stdout, /no resources declared/);
   assert.match(readFileSync(join(dir, ".htim/resources.tsv"), "utf8"), /^# name\tkind\tprobe/m);
 });
+
+test("asleep: explained, never alarms, however long (probe prints asleep <detail>)", () => {
+  const dir = project([["mac", "build-host", "echo asleep no work queued", "12", "15"]]);
+  samples(dir, [
+    [60 * MIN, "mac", "asleep"],
+    [45 * MIN, "mac", "asleep"],
+    [30 * MIN, "mac", "asleep"],
+    [15 * MIN, "mac", "asleep"],
+  ]);
+  const r = cli(["idle", "check", "--strict", "--dir", dir]);
+  assert.equal(r.code, 0, r.stdout + r.stderr);
+  assert.doesNotMatch(r.stdout, /IDLE-NO-REASON/);
+  assert.match(r.stdout, /asleep\s+mac\s+no work queued/);
+  assert.deepEqual(lines(dir, "idle.tsv").at(-1)!.slice(1, 4), ["mac", "asleep", "no work queued"]);
+  const rep = cli(["idle", "report", "--since", "2h", "--dir", dir]);
+  assert.match(rep.stdout, /unexplained 0\.0 h/);
+  assert.match(rep.stdout, /asleep 1\.\d h/);
+});
+
+test("waking from asleep: the grace starts at the first idle sample, then alarms", () => {
+  const dir = project([["mac", "build-host", "echo idle", "", "15"]]);
+  samples(dir, [
+    [70 * MIN, "mac", "asleep"],
+    [40 * MIN, "mac", "asleep"],
+    [10 * MIN, "mac", "idle"],
+  ]);
+  assert.equal(cli(["idle", "check", "--strict", "--dir", dir]).code, 0, "10 min of real idle < grace 15");
+  samples(dir, [
+    [70 * MIN, "mac", "asleep"],
+    [40 * MIN, "mac", "asleep"],
+    [16 * MIN, "mac", "idle"],
+  ]);
+  const r = cli(["idle", "check", "--strict", "--dir", dir]);
+  assert.equal(r.code, 1, r.stdout);
+  assert.match(r.stdout, /IDLE-NO-REASON mac 16m/);
+});
+
+test("asleep after idle ends the idle streak", () => {
+  const dir = project([["mac", "build-host", "echo idle", "", "15"]]);
+  samples(dir, [
+    [60 * MIN, "mac", "idle"],
+    [5 * MIN, "mac", "asleep"],
+  ]);
+  assert.equal(cli(["idle", "check", "--strict", "--dir", dir]).code, 0);
+});
+
+test("old idle files (busy/idle/unknown rows only) parse and alarm as before", () => {
+  const dir = project([["mac", "build-host", "echo idle", "", "15"]]);
+  samples(dir, [
+    [90 * MIN, "mac", "busy"],
+    [50 * MIN, "mac", "idle"],
+    [30 * MIN, "mac", "unknown"],
+  ]);
+  const r = cli(["idle", "check", "--strict", "--dir", dir]);
+  assert.equal(r.code, 1);
+  assert.match(r.stdout, /IDLE-NO-REASON mac 50m/);
+});
+
+test("idle help and the resources header document asleep", () => {
+  assert.match(cli(["idle", "--help"]).stdout, /asleep/);
+  const dir = tmp("htim-idle-");
+  cli(["idle", "check", "--dir", dir]);
+  assert.match(readFileSync(join(dir, ".htim", "resources.tsv"), "utf8"), /asleep/);
+});

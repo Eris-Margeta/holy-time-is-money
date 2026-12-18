@@ -217,7 +217,7 @@ resources and probe them.
 |---|---|
 | `name` | letters, digits, `.` `_` `-` |
 | `kind` | free text: `runner`, `build-host`, `worker-pool`, ... |
-| `probe` | shell command (`sh -c`, in the project dir, `HTIM_RESOURCE=<name>`). Exits 0 and prints `busy` or `idle`, optionally followed by a detail. Anything else (another exit code, other output, timeout) is `unknown`: counted and shown, never taken as busy. |
+| `probe` | shell command (`sh -c`, in the project dir, `HTIM_RESOURCE=<name>`). Exits 0 and prints `busy`, `idle` or `asleep`, optionally followed by a detail. `asleep` means no work is expected on this resource: it is explained (the report shows it as `asleep`), never alarms and never fails `--strict`. Anything else (another exit code, other output, timeout) is `unknown`: counted and shown, never taken as busy. |
 | `cost_per_hour` | optional; the report prices unexplained idle with it |
 | `grace_min` | optional minutes idle before `check --strict` fails (default `--grace`, else 15) |
 
@@ -253,7 +253,7 @@ $ echo $?
 ```
 
 An idle resource counts as idle from the first idle sample after its last busy
-one; an expired reason stops counting, so the same idle machine fails again.
+or asleep one (a resource that wakes from `asleep` alarms only after the grace of real idle); an expired reason stops counting, so the same idle machine fails again.
 Run `htim idle check --strict` on a schedule (cron, a systemd timer, CI) so
 idle capacity fails loudly. `htim handover` carries an "Idle resources"
 section (unexplained idle per resource since the last handover), and the
