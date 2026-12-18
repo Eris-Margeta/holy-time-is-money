@@ -12,7 +12,7 @@ import { cli, put, tmp } from "./helpers.js";
 test("--help, --version, unknown command", () => {
   const help = cli(["--help"]);
   assert.equal(help.code, 0);
-  for (const word of ["audit", "wait-active", "cache-doctor", "time", "wait-file", "init", "idle"]) assert.match(help.stdout, new RegExp(word));
+  for (const word of ["audit", "wait-active", "cache-doctor", "time", "wait-file", "init", "idle", "bundle"]) assert.match(help.stdout, new RegExp(word));
   assert.equal(cli([]).stdout, help.stdout, "no arguments prints help");
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
   assert.equal(cli(["--version"]).stdout.trim(), pkg.version);
@@ -22,7 +22,7 @@ test("--help, --version, unknown command", () => {
 });
 
 test("every command has its own --help, and --help after -- belongs to the wrapped command", () => {
-  for (const c of ["audit", "wait-active", "cache-doctor", "time", "wait-file", "init", "idle"]) {
+  for (const c of ["audit", "wait-active", "cache-doctor", "time", "wait-file", "init", "idle", "bundle"]) {
     const r = cli([c, "--help"]);
     assert.equal(r.code, 0, c);
     assert.match(r.stdout, new RegExp(`Usage: holy-time-is-money ${c}`));

@@ -47,6 +47,7 @@ where we measured them, and each one says how.
 - [Quick start](#quick-start)
 - [The CLI](#the-cli)
 - [Idle resources are waste](#idle-resources-are-waste)
+- [Bundled CI](#bundled-ci)
 - [The chapters](#the-chapters)
 - [Examples](#examples)
 - [For AI agents](#for-ai-agents)
@@ -149,6 +150,7 @@ Node 18 or newer. No dependencies. Linux and macOS.
 | `speedup add\|done\|list` | Open speedups, carried into every session start and handover. |
 | `guard -- <cmd>` | The hook policy as a wrapper, for agents without hooks. |
 | `idle check\|reason\|reasons\|report` | Probes the declared resources; an idle one needs a reason. `check --strict` exits 1 for unexplained idle past its grace. |
+| `bundle add\|status\|run\|bisect` | Bundled CI: a ledger of landed changes, one full run per tree (a green tree is never run twice), bisect over first-parent merges when a full run is red. |
 
 ### `wait-active`: a limit that does not kill working processes
 
@@ -257,6 +259,54 @@ idle capacity fails loudly. `htim handover` carries an "Idle resources"
 section (unexplained idle per resource since the last handover), and the
 session-start rules carry the rule line. The files sit next to
 `.htim/steps.tsv` (`HTIM_STEPS` moves all of them).
+
+## Bundled CI
+
+A full CI run per landed change pays the full suite N times for N changes,
+and most of those runs test a tree that the next change replaces minutes
+later. Bundle instead: each change gets a smoke run of the areas it touched,
+and the full suite runs **once per bundle** of changes: when you ship, once a
+day, or when the runner is idle and the bundle is large. A tree that already
+passed the full suite is never run again, and a red full run is bisected over
+the merges of the bundle, so finding the culprit costs log2(N) runs, not N.
+
+```
+htim bundle add    --ledger F --card ID --sha S [--tree T] --smoke green|red|skip
+htim bundle status --ledger F [--repo DIR]
+htim bundle run    --ledger F --repo DIR [--rev REF] -- <full CI command>
+htim bundle bisect --ledger F --repo DIR --good SHA [--bad REF] -- <command>
+```
+
+- `add` records one landed change (the tree defaults to the tree of `--sha`).
+- `status` prints one line each: `green <sha> <tree>|none`, `cards <n> <ids>`
+  (landed since the green full run; with `--repo`, by ancestry), `red <sha>
+  <tree> [<jobs>]|none`, `avoided <n>`.
+- `run` resolves the tree of `REF` (default `HEAD`). When it is the green tree
+  it prints `BUNDLE-SKIP same tree`, appends an avoided row and exits 0.
+  Otherwise it runs the command once in the foreground in `DIR` (a `REF` other
+  than the checked-out commit runs in a temporary worktree): exit 0 writes
+  the `.green` marker and removes `.red`, any other exit writes `.red`. It exits
+  with the command's code. A red marker is the signal to hold shipping until a
+  green full run; landing can go on.
+- `bisect` takes the first-parent merge commits in `good..bad`, confirms that
+  `bad` is red, then binary-searches them, each run in a temporary git worktree
+  that is removed afterwards (the command's output goes to stderr). It prints
+  `BUNDLE-CULPRIT <merge sha> <card or ->` (exit 0), or `BUNDLE-NOCULPRIT`
+  (exit 3) when `bad` is green. Pass only the red jobs to the command.
+
+The ledger is a TSV file, one row per landed change on the integration branch:
+
+```
+# card<TAB>merge_sha<TAB>tree<TAB>smoke<TAB>time
+fix-login	3f2a...	9c41...	green	2026-12-18T19:14:05+01:00
+-	3f2a...	9c41...	avoided	2026-12-18T23:00:01+01:00
+```
+
+`smoke` is `green`, `red` or `skip`; `avoided` (card `-`) marks a full run
+that `bundle run` skipped because the tree was already green, so `status`
+counts the runs you did not pay for. `time` is ISO-8601 with an offset. The
+markers sit next to the ledger (`F` minus `.tsv`, plus `.green` / `.red`), one
+line: `<sha> <tree> [<jobs,comma-separated>]`.
 
 ## The chapters
 

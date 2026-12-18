@@ -8,6 +8,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `htim bundle`: bundled CI, one full run per bundle of landed changes instead of one per
+  change. A TSV ledger (`# card, merge_sha, tree, smoke, time`) and `.green` / `.red`
+  markers next to it (`<sha> <tree> [<jobs>]`).
+  - `bundle add` records a landed change and its smoke result (`green|red|skip`).
+  - `bundle status`: green marker, changes since the green full run, red marker, avoided runs.
+  - `bundle run -- <cmd>`: runs the full command once per tree; a tree that is already
+    green prints `BUNDLE-SKIP same tree` and appends an `avoided` row. Exit 0 writes
+    `.green` and removes `.red`; any other exit writes `.red`.
+  - `bundle bisect --good <sha> -- <cmd>`: binary search over the first-parent merges,
+    each in a temporary worktree; prints `BUNDLE-CULPRIT <sha> <card>` or
+    `BUNDLE-NOCULPRIT` (exit 3).
 - `htim idle`: idle resources are waste. Every resource is used unless it is not needed;
   not needed requires a reason. Resources are declared in `.htim/resources.tsv` (name,
   kind, probe, optional cost_per_hour, optional grace_min); a probe prints `busy` or
