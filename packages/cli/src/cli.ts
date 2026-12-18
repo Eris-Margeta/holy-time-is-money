@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { AUDIT_HELP, auditCommand } from "./audit.js";
+import { BUNDLE_HELP, bundleCommand } from "./bundle.js";
 import { CACHE_HELP, cacheDoctorCommand } from "./cacheDoctor.js";
 import {
   DOCTOR_HELP,
@@ -57,6 +58,9 @@ Enforce (hooks: every session, every handover)
   speedup add|done|list     open speedups, carried into sessions and handovers
   idle check|reason|report  idle resources are waste: probe declared resources;
                             idle needs a reason (check --strict exits 1)
+  bundle add|status|run|bisect
+                            bundled CI: one full run per bundle of landed
+                            changes, never twice on a green tree; bisect a red one
   guard -- <cmd>            the hook policy as a wrapper, for agents without hooks
   hook <event>              run one hook event (stdin JSON), for manual wiring
 
@@ -82,6 +86,7 @@ const COMMANDS: Record<string, { help: string; run: (argv: string[]) => number |
   "verify-handover": { help: VERIFY_HELP, run: verifyHandoverCommand },
   speedup: { help: SPEEDUP_HELP, run: speedupCommand },
   idle: { help: IDLE_HELP, run: idleCommand },
+  bundle: { help: BUNDLE_HELP, run: bundleCommand },
   guard: { help: GUARD_HELP, run: guardCommand },
   hook: { help: HOOK_HELP, run: hookCommand },
 };
