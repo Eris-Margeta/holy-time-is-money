@@ -147,7 +147,7 @@ Node 18 or newer. No dependencies. Linux and macOS.
 | `hooks install` | Merges the enforcement hooks into `.claude/settings.json` (or `--agent gemini`, `--local`, `--user`), keeping existing hooks. |
 | `doctor` | Exits 1 when enforcement is off: hooks missing or disabled, hook script not blocking, no recent step recorded. For CI and session self-checks. |
 | `handover` / `verify-handover <file>` | Prints the block every handover prompt must carry / exits 1 when a prompt lacks it. |
-| `speedup add\|done\|list` | Open speedups, carried into every session start and handover. |
+| `speedup add\|done\|list\|close\|reopen` | Open speedups, carried into every session start and handover: manual entries first, then the top auto entries by cost (10). `close --auto` / `reopen --auto` flip the status of auto entries in bulk. |
 | `guard -- <cmd>` | The hook policy as a wrapper, for agents without hooks. |
 | `idle check\|reason\|reasons\|report` | Probes the declared resources; an idle one needs a reason. `check --strict` exits 1 for unexplained idle past its grace. |
 | `bundle add\|status\|run\|bisect` | Bundled CI: a ledger of landed changes, one full run per tree (a green tree is never run twice), bisect over first-parent merges when a full run is red. |

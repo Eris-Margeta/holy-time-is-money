@@ -330,17 +330,15 @@ test("PostToolUse writes a timing line: from duration_ms, or from the PreToolUse
 test("PostToolUse feedback: > 3x the rolling median names the step and the fix, and opens a speedup", () => {
   const { dir } = project();
   installHooks(dir);
-  seed(dir, "cargo test", [10, 11, 12, 10], "wrapped");
-  const quiet = fireClean(dir, "PostToolUse", { ...bash("npx htim wait-active --limit 5m -- cargo test"), tool_use_id: "q", duration_ms: 20_000 });
+  seed(dir, "cargo test", [100, 110, 120, 100], "wrapped");
+  const quiet = fireClean(dir, "PostToolUse", { ...bash("npx htim wait-active --limit 5m -- cargo test"), tool_use_id: "q", duration_ms: 200_000 });
   assert.equal(quiet.stdout.trim(), "", "2x the median: no feedback");
-  const r = fireClean(dir, "PostToolUse", { ...bash("npx htim wait-active --limit 5m -- cargo test"), tool_use_id: "x", duration_ms: 50_000 });
+  const r = fireClean(dir, "PostToolUse", { ...bash("npx htim wait-active --limit 5m -- cargo test"), tool_use_id: "x", duration_ms: 500_000 });
   const out = JSON.parse(r.stdout) as { decision: string; reason: string };
   assert.equal(out.decision, "block");
-  assert.match(out.reason, /"cargo test" took 50s, 4\.\dx its median/);
+  assert.match(out.reason, /"cargo test" took 8m 20s, 4\.\dx its median/);
   assert.match(out.reason, /SPEEDUP: cargo test/);
-  const open = readSpeedups(pathsFor(dir).speedups);
-  assert.equal(open.length, 1);
-  assert.match(open[0]!.text, /^cargo test: 50s vs median/);
+  assert.equal(readSpeedups(pathsFor(dir).speedups).length, 0, "under 30 min a day: no ledger entry");
 });
 
 test("PostToolUse feedback: a long foreground step; none for background launches", () => {
@@ -370,8 +368,9 @@ test("SessionStart injects rules, top wastes of earlier sessions and open speedu
     assert.equal(r.code, 0);
     const ctx = JSON.parse(r.stdout).hookSpecificOutput as { hookEventName: string; additionalContext: string };
     assert.equal(ctx.hookEventName, "SessionStart");
-    assert.match(ctx.additionalContext, /never run in the foreground/);
-    assert.match(ctx.additionalContext, /Every resource is used unless not needed; not needed requires `htim idle reason`/);
+    assert.match(ctx.additionalContext, /background|wait-active/);
+    assert.match(ctx.additionalContext, /htim idle reason/);
+    assert.ok(ctx.additionalContext.split("\n").length <= 5, "SessionStart: 5 lines at most");
     assert.match(ctx.additionalContext, /1\. npm test: 2 runs, 9m 40s total/);
     assert.match(ctx.additionalContext, /2\. cargo build/);
     assert.doesNotMatch(ctx.additionalContext, /mine/, "the current session is not an earlier one");
@@ -381,13 +380,104 @@ test("SessionStart injects rules, top wastes of earlier sessions and open speedu
   assert.deepEqual(starts.map((s) => s.status), ["startup", "resume", "compact"]);
 });
 
-test("UserPromptSubmit adds one short line", () => {
+test("UserPromptSubmit adds one short line, once per session id", () => {
   const { dir } = project();
   installHooks(dir);
   seed(dir, "npm test", [300]);
-  const ctx = JSON.parse(fireClean(dir, "UserPromptSubmit", { prompt: "hi" }).stdout).hookSpecificOutput.additionalContext as string;
+  const first = fireClean(dir, "UserPromptSubmit", { prompt: "hi" });
+  const ctx = JSON.parse(first.stdout).hookSpecificOutput.additionalContext as string;
   assert.equal(ctx.split("\n").length, 1);
   assert.match(ctx, /Top waste: npm test 5m 00s/);
+  assert.equal(fireClean(dir, "UserPromptSubmit", { prompt: "again" }).stdout.trim(), "", "same session: silent");
+  const other = fireClean(dir, "UserPromptSubmit", { prompt: "hi", session_id: "s2" });
+  assert.match(other.stdout, /Top waste/, "a new session id gets its line");
+});
+
+// ------------------------------------------------------------ auto speedups: dedupe, threshold, top 10, bulk close
+
+const autoSlow = (dir: string, id: string, ms: number): Run => fireClean(dir, "PostToolUse", { ...bash("./slow.sh", { run_in_background: false }), tool_use_id: id, duration_ms: ms });
+const manyAuto = (dir: string, n: number): void => {
+  const path = pathsFor(dir).speedups;
+  const lines = ["# id\ttime\tstatus\ttext"];
+  for (let i = 1; i <= n; i++) lines.push(`${i}\t2026-12-01T00:00:00.000Z\topen\tnode: 2m59s vs median 6.8s (n=20) -> find what changed, fix, record before/after`);
+  put(dir, ".htim/speedups.tsv", lines.join("\n") + "\n");
+  void path;
+};
+
+test("auto speedup: two slow steps with the same label make one entry with count 2", () => {
+  const { dir } = project();
+  installHooks(dir);
+  autoSlow(dir, "a", 1_000_000);
+  autoSlow(dir, "b", 1_000_000);
+  const all = readSpeedups(pathsFor(dir).speedups);
+  assert.equal(all.length, 1);
+  assert.match(all[0]!.text, /^\[auto\] slow\.sh: 2x/);
+});
+
+test("auto speedup: a label under 30 minutes a day makes no entry", () => {
+  const { dir } = project();
+  installHooks(dir);
+  autoSlow(dir, "a", 600_000);
+  autoSlow(dir, "b", 600_000);
+  assert.equal(readSpeedups(pathsFor(dir).speedups).length, 0);
+});
+
+test("speedup list: default top 10 by cost, manual first; --all shows everything", () => {
+  const { dir } = project();
+  const path = pathsFor(dir).speedups;
+  const lines = ["# id\ttime\tstatus\ttext"];
+  for (let i = 1; i <= 15; i++) lines.push(`${i}\t2026-12-01T00:00:00.000Z\topen\t[auto] job${i}: 1x slow, cost=${i * 100}s today -> fix`);
+  lines.push("16\t2026-12-01T00:00:00.000Z\topen\tmy own idea -> do it");
+  put(dir, ".htim/speedups.tsv", lines.join("\n") + "\n");
+  void path;
+  const out = cli(["speedup", "list", "--dir", dir]).stdout.trim().split("\n");
+  assert.equal(out.length, 11, "10 rows + the more-line");
+  assert.match(out[0]!, /#16 .*my own idea/);
+  assert.match(out[1]!, /job15/);
+  assert.match(out[10]!, /6 more/);
+  assert.equal(cli(["speedup", "list", "--dir", dir, "--all"]).stdout.trim().split("\n").length, 16);
+});
+
+test("speedup close --auto closes auto entries only, rows stay; reopen --auto restores", () => {
+  const { dir } = project();
+  manyAuto(dir, 5);
+  cli(["speedup", "add", "--dir", dir, "manual one -> fix"]);
+  const r = cli(["speedup", "close", "--auto", "--dir", dir]);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /closed 5 auto/);
+  const all = readSpeedups(pathsFor(dir).speedups);
+  assert.equal(all.length, 6, "rows are kept");
+  assert.deepEqual(all.map((s) => s.status), ["done", "done", "done", "done", "done", "open"]);
+  assert.match(cli(["speedup", "reopen", "--auto", "--dir", dir]).stdout, /reopened 5 auto/);
+  assert.equal(readSpeedups(pathsFor(dir).speedups).filter((s) => s.status === "open").length, 6);
+});
+
+test("handover block: top 10 by cost, open count of manual entries only", () => {
+  const { dir } = project();
+  const lines = ["# id\ttime\tstatus\ttext"];
+  for (let i = 1; i <= 15; i++) lines.push(`${i}\t2026-12-01T00:00:00.000Z\topen\t[auto] job${i}: 1x slow, cost=${i * 100}s today -> fix`);
+  lines.push("16\t2026-12-01T00:00:00.000Z\topen\tmy own idea -> do it");
+  put(dir, ".htim/speedups.tsv", lines.join("\n") + "\n");
+  const b = handoverBlock(pathsFor(dir));
+  assert.match(b, /- 1 open manual/);
+  assert.equal((b.match(/^- #\d+ /gm) ?? []).length, 10);
+  assert.doesNotMatch(b, /16 open/);
+});
+
+test("SessionStart: 5 lines at most even with thousands of open entries", () => {
+  const { dir } = project();
+  installHooks(dir);
+  manyAuto(dir, 300);
+  const ctx = JSON.parse(fireClean(dir, "SessionStart", { source: "startup" }).stdout).hookSpecificOutput.additionalContext as string;
+  assert.ok(ctx.split("\n").length <= 5);
+  assert.ok(ctx.length <= 1500);
+});
+
+test("PostToolUse feedback: silent under 120 s", () => {
+  const { dir } = project();
+  installHooks(dir);
+  seed(dir, "cargo test", [5, 5, 5, 5], "fg");
+  assert.equal(fireClean(dir, "PostToolUse", { ...bash("cargo test"), tool_use_id: "z", duration_ms: 90_000 }).stdout.trim(), "");
 });
 
 test("a broken config never breaks the agent: exit 0, error logged, doctor reports it", () => {

@@ -170,8 +170,8 @@ The hooks block a slow shell step in the foreground (measured in
 `git worktree add`, deploys) unless it runs in the background or under
 `wait-active`; block `claude -p` / `codex exec` / `gemini -p` without the
 handover block; record every tool call's wall time; give feedback when a step
-takes more than 3x its median; and put the rules, the top 3 measured wastes
-and the open speedups into every session start, resume and compaction.
+takes more than 3x its median (steps of 120 s or more); and put the rules, the
+top 3 measured wastes and the open speedups into every session start (5 lines), resume and compaction.
 
 ### `doctor [path]`
 
@@ -184,9 +184,15 @@ recent write to `.htim/steps.tsv`. `--no-activity` for CI, `--max-age 7d`.
 `handover` prints the block a handover prompt must carry; `verify-handover`
 exits 1 when a prompt file lacks it.
 
-### `speedup add|done|list`
+### `speedup add|done|list|close|reopen`
 
-Open speedups, carried into every session start and handover block.
+Open speedups, carried into every session start and handover block. The
+PostToolUse hook keeps one auto entry per label (a counter and the cost of the
+day) and creates it only once the label costs 30 minutes a day. `list` shows
+manual entries, then the top auto entries by cost (10 in all; `--all` shows
+every row). `close --auto` closes all open auto entries (status change, rows
+stay); `reopen --auto` undoes it. Session start is 5 lines, the prompt line
+appears once per session, and step feedback only for steps of 120 s or more.
 
 ### `idle check|reason|reasons|report`
 

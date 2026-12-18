@@ -5,3 +5,4 @@ packages/cli/dist/
 *.log
 .DS_Store
 quarantine.tsv
+packages/cli/node_modules
