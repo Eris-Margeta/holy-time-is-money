@@ -226,6 +226,30 @@ suites by default because that is what the project's "test" command does.
 a 12-test suite at 0.25 s per test with one failing test. The check times the
 full-suite way against the single-test loop.
 
+## Keep slow UI tests out of the edit loop
+
+A fast rebuild does not make a fast loop when every edit is checked with a UI
+test. Measured on one iOS app: hot reload took about 5 s from save to
+screenshot, a small rebuild 6 s, and one UI test 120 to 170 s. Workers ran that
+test after almost every edit, so the test was the loop.
+
+- **Iterate on the running app.** Edit, reload, look at the result. No UI test.
+- **Write UI tests with the change, run them in one batch**: the affected ones
+  at a natural break, the full suite once before a release.
+- **Keep one warm workspace per working session.** A new workspace per change
+  paid about 290 s before its first test started.
+- **Split off what needs no device.** Logic tests that also run on a plain
+  server answer in seconds and do not queue for a scarce machine.
+- **Select whole classes, not long lists of methods**, when the runner restarts
+  for every listed test (5 to 6 s each in this case).
+- **Do not repair tests for a feature that is about to be removed.**
+- **Report the state honestly**: "ready to look at" means built and seen. Say
+  that the UI tests are still pending.
+
+Split the time before you optimize. In the same project testing took 57 % of
+machine time, waiting for a machine 28 %, and building only 9 %: a faster
+compiler would have changed little.
+
 ## Fail-fast across shards
 
 **Problem.** One shard fails after two minutes. Four sibling shards run for

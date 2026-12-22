@@ -6,6 +6,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Guide and rule: keep slow UI tests out of the edit loop (docs/tests.md, skill/AGENTS-section.md).
+
 ## [0.3.0] - 2026-12-18
 
 ### Changed
